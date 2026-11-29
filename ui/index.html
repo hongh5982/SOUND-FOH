@@ -533,6 +533,23 @@ function tuneGraph() {
   const after = TUNE.amt > 0 ? `<path d="${pathFrom(f => frFixed(f, TUNE.amt), logXs, gx, Y)}" fill="none" stroke="#fff" stroke-width="2.2"/>` : '';
   return `<svg viewBox="0 0 ${G.W} ${G.H}" role="img" aria-label="튜닝 전후 주파수 그래프"><text class="ax" x="${G.W - G.r}" y="10" text-anchor="end">예시 데이터</text>${xAxisF()}${yAxis([10, 0, -10], Y, '')}${before}${after}</svg>`;
 }
+// ---------- a saved profile's measurement, opened from the main menu or the profile list ----------
+const VIEW = { from: null, live: null, name: '', date: '' };
+function setAna(a, list) { ANA = a; ISSUES.length = 0; list.forEach(it => ISSUES.push(it)); if (window.anaText) window.anaText(); }
+function openMeas(i) {
+  const p = PROF[i]; if (!p || !p.meas) return;
+  if (!VIEW.from) { VIEW.live = { ana: ANA, issues: ISSUES.slice() }; VIEW.from = key(); }
+  VIEW.name = p.name; VIEW.date = p.date;
+  setAna(p.meas, p.meas.issues || []);
+  S.dIssue = null; S.tab = 'fr';
+  go(STEPS.indexOf('detail'));
+}
+function closeMeas() {
+  const back = VIEW.from || 'menu';
+  setAna(VIEW.live.ana, VIEW.live.issues);
+  VIEW.from = null; VIEW.live = null; S.dIssue = null;
+  go(STEPS.indexOf(back));
+}
 // ---------- main menu: music EQ (mock, nothing is applied to the system) ----------
 const EQ_MAX = 10, FS = 48000;
 const HUES = [0, 30, 55, 120, 210, 240, 275, 90, 180, 320]; // rainbow: red, orange, yellow, green, blue, indigo, violet, then in-betweens
@@ -916,7 +933,7 @@ const VIEWS = {
   detail: () => {
     const tab = TABS.find(t => t[0] === S.tab), it = S.dIssue == null ? null : ISSUES[S.dIssue];
     return `
-    <h1>자세히 보기</h1>
+    ${VIEW.from ? `<h1>측정 결과</h1><p class="sub">${esc(VIEW.name)} · ${VIEW.date}</p>` : '<h1>자세히 보기</h1>'}
     <div class="body">
       <div class="tabs" role="tablist">${TABS.map(([k, t]) => `<button role="tab" aria-selected="${S.tab === k}" data-tab="${k}">${t}</button>`).join('')}</div>
       <p class="explain">${tab[2]}</p>
@@ -924,7 +941,7 @@ const VIEWS = {
       <div class="graph">${graph()}</div>
       ${it ? `<div class="dpanel"><span class="t">${S.dIssue + 1}. ${it.t}</span><dl class="why"><dt>원인</dt><dd>${it.why}</dd><dt>측정 근거</dt><dd>${it.ev}</dd><dt>개선 방법</dt><dd>${it.fix}</dd></dl></div>` : ''}
     </div>
-    <div class="actions"><button class="btn primary" data-act="tune">자동 튜닝 시작하기</button></div>`;
+    <div class="actions">${VIEW.from ? '<button class="btn primary" data-act="measback">돌아가기</button>' : '<button class="btn primary" data-act="tune">자동 튜닝 시작하기</button>'}</div>`;
   },
 
   tuneprep: () => `
@@ -973,6 +990,7 @@ const VIEWS = {
     const full = EQ.bands.length >= EQ_MAX;
     return `
     <div class="corr"><span class="t">스피커 보정</span><span class="v">${curProf() ? esc(curProf().name) : '프로필 없음'}</span>
+      <button class="tool" data-act="meas" ${curProf() && curProf().meas ? '' : `disabled title="${curProf() ? '다시 측정하면 볼 수 있어요' : '프로필이 없어요'}"`}>측정 결과</button>
       <button class="tool" data-act="profiles">프로필</button>
       <button class="switch" role="switch" aria-checked="${EQ.corr && !!curProf()}" data-act="corr" aria-label="스피커 보정 켜기" ${curProf() ? '' : 'disabled'}><i></i></button></div>
     <h1 class="eqh">음악 EQ</h1>
@@ -1039,10 +1057,10 @@ const VIEWS = {
         ${S.prRen === i
           ? `<div class="pname-edit"><input class="search" id="prName" data-i="${i}" value="${esc(p.name)}" maxlength="40" aria-label="프로필 이름"><button class="btn inline on" data-act="prrenok" data-i="${i}">저장</button></div>`
           : `<div class="pname"><span class="t">${esc(p.name)}</span>${p.cur ? '<span class="tag ok">적용 중</span>' : ''}</div>`}
-        <span class="meta">${p.date} · ${esc(p.dev)}</span>
+        <span class="meta">${p.date} · ${esc(p.dev)}${p.meas ? '' : ' · 측정 결과는 다시 측정하면 볼 수 있어요'}</span>
         ${S.prDel === i
           ? `<div class="confirm"><span>이 프로필을 삭제할까요? 되돌릴 수 없어요.</span><span class="cbtns"><button class="btn inline danger" data-act="prdelok" data-i="${i}">삭제</button><button class="btn inline" data-act="prdelno">취소</button></span></div>`
-          : `<div class="pacts">${p.cur ? '' : `<button class="tool" data-act="prapply" data-i="${i}">적용</button>`}<button class="tool" data-act="prren" data-i="${i}">이름 바꾸기</button><button class="tool" data-act="prdel" data-i="${i}">삭제</button></div>`}
+          : `<div class="pacts">${p.cur ? '' : `<button class="tool" data-act="prapply" data-i="${i}">적용</button>`}<button class="tool" data-act="meas" data-i="${i}" ${p.meas ? '' : 'disabled'}>결과 보기</button><button class="tool" data-act="prren" data-i="${i}">이름 바꾸기</button><button class="tool" data-act="prdel" data-i="${i}">삭제</button></div>`}
       </div>`).join('');
     return `
     <h1>프로필</h1>
@@ -1299,7 +1317,7 @@ document.addEventListener('click', (e) => {
   if (d.act === 'next') return go(S.step + 1);
   if (d.act === 'back' && S.step === 1) { go(0); return showSplash(); }
   if (d.act === 'back' && S.fromSettings === 'mic' && key() === 'input') return go(STEPS.indexOf('model'));
-  if (d.act === 'back') { if (key() === 'run' || key() === 'check') return go(STEPS.indexOf('ready')); if (key() === 'detail' || key() === 'tune' || key() === 'done') { stopLoop(); return go(STEPS.indexOf('result')); } if (key() === 'tuneprep') return go(S.tuneFrom ?? STEPS.indexOf('result')); if (key() === 'profiles' || key() === 'settings') return go(STEPS.indexOf('menu')); if (S.fromSettings && S.step <= SETUP_END && (key() === 'output' || key() === 'type')) { S.fromSettings = null; return go(STEPS.indexOf('settings')); } return go(S.step - 1); }
+  if (d.act === 'back') { if (key() === 'detail' && VIEW.from) return closeMeas(); if (key() === 'run' || key() === 'check') return go(STEPS.indexOf('ready')); if (key() === 'detail' || key() === 'tune' || key() === 'done') { stopLoop(); return go(STEPS.indexOf('result')); } if (key() === 'tuneprep') return go(S.tuneFrom ?? STEPS.indexOf('result')); if (key() === 'profiles' || key() === 'settings') return go(STEPS.indexOf('menu')); if (S.fromSettings && S.step <= SETUP_END && (key() === 'output' || key() === 'type')) { S.fromSettings = null; return go(STEPS.indexOf('settings')); } return go(S.step - 1); }
   if (d.type) {
     if (S.type !== d.type) Object.assign(S, { model: null, modelBrand: null, modelOther: '', noModel: false, query: '', otherOpen: false, inp: null, ch: null, phoneLinked: false, linking: false });
     S.type = d.type; return render();
@@ -1374,6 +1392,8 @@ document.addEventListener('click', (e) => {
   if (d.act === 'tunecancel') { resetTune(); return go(STEPS.indexOf('result')); }
   if (d.act === 'tuneskip') { stopLoop(); TUNE.sub = 'done'; TUNE.early = true; return render(); }
   if (d.act === 'detail') { S.dIssue = null; return go(STEPS.indexOf('detail')); }
+  if (d.act === 'meas') return openMeas(d.i == null ? PROF.findIndex(p => p.cur) : +d.i);
+  if (d.act === 'measback') return closeMeas();
   if (d.tab) { S.tab = d.tab; S.dIssue = null; return render(); }
   if (d.ch2) { S.show[d.ch2] = !S.show[d.ch2]; if (!S.show.L && !S.show.R && !S.show.LR) S.show[d.ch2] = true; return render(); }
 });

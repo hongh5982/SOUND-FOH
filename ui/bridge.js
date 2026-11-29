@@ -292,7 +292,12 @@
     ISSUES.length = 0;
     ANA.issues.forEach(it => ISSUES.push(it));
     S.openIssue = null; S.dIssue = null;
-    const a = ANA.arrival, tab = TABS.find(t => t[0] === 'ir');
+    anaText();
+  }
+  // the impulse tab says which speaker arrives first, for the measurement on screen
+  window.anaText = anaText;
+  function anaText() {
+    const a = ANA.arrival || {}, tab = TABS.find(t => t[0] === 'ir');
     if (tab && a.L != null && a.R != null) {
       const d = a.R - a.L;
       tab[2] = Math.abs(d) < 0.05 ? '소리가 마이크에 도착한 순간이에요. L과 R이 거의 동시에 도착해요.'
@@ -535,18 +540,75 @@
       name, date: new Date().toLocaleDateString('ko-KR'), dev: out ? out.name : '기본 출력 장치', cur: true,
       plan: TUNE.applied ? TUNE.plan : null,
       before: { L: r2(TUNE.base.fr.L), R: r2(TUNE.base.fr.R) }, after: { L: r2(after.L), R: r2(after.R) },
+      meas: keepAna(TUNE.base),
     });
     S.profName = name; EQ.corr = true;
   };
+  // the measurement behind a profile, rounded so the profile file stays small
+  function keepAna(a) {
+    const rd = (v, n) => typeof v === 'number' ? +v.toFixed(n) : v;
+    const per = (o, n) => { const r = {}; Object.entries(o || {}).forEach(([k, v]) => { r[k] = v && typeof v.length === 'number' && typeof v !== 'string' ? Array.from(v, x => rd(x, n)) : v; }); return r; };
+    try {
+      return JSON.parse(JSON.stringify({ freqs: Array.from(a.freqs, f => rd(f, 1)), fr: per(a.fr, 2), ph: per(a.ph, 1), irv: per(a.irv, 4), irMs: a.irMs, decay: a.decay, arrival: a.arrival, ref: a.ref, issues: a.issues || [] }));
+    } catch (e) { return null; }
+  }
   function keepProfiles() {
     if (!loaded) return;
     const j = JSON.stringify(PROF);
     if (j !== saved) { saved = j; invoke('profiles_save', { json: j }).catch(e => console.warn('profiles', e)); }
-    // outside measuring and tuning, the speaker plays with the current profile's correction
-    if (!['menu', 'profiles', 'settings', 'done'].includes(key()) || !EAPO.seen) return;
-    const c = curProf(), want = c && c.plan ? TUNER.text(c.plan) : '';
-    if (want !== EAPO.applied) { EAPO.applied = want; invoke('eapo_write', { text: want }).catch(() => { EAPO.applied = undefined; }); }
   }
+
+  // ---------- what the speaker plays with outside measuring and tuning ----------
+  // the current profile's correction (unless switched off), then the music EQ (unless "끄고 비교하기")
+  function musicText() {
+    if (EQ.bypass) return '';
+    const bands = EQ.bands.filter(b => Math.abs(b.g) >= 0.05);
+    if (!bands.length) return '';
+    const out = ['# Music EQ'];
+    bands.forEach(b => out.push(`Filter: ON PK Fc ${Math.round(b.f)} Hz Gain ${b.g.toFixed(1)} dB Q ${b.q.toFixed(2)}`));
+    return out.join('\r\n') + '\r\n';
+  }
+  function soundText() {
+    const c = curProf(), corr = EQ.corr && c && c.plan ? TUNER.text(c.plan) : '';
+    return corr + musicText();
+  }
+  let failAt = 0;
+  function keepSound() {
+    if (!loaded || !['menu', 'profiles', 'settings', 'done'].includes(key())) return;
+    const want = soundText();
+    if (want === EAPO.applied || EAPO.writing || performance.now() - failAt < 5000) return;
+    EAPO.writing = true;
+    invoke('eapo_write', { text: want })
+      .then(() => { EAPO.applied = want; EAPO.seen = true; })
+      .catch(() => { failAt = performance.now(); })
+      .finally(() => { EAPO.writing = false; });
+  }
+
+  // ---------- music EQ and my presets: kept in the app's data folder ----------
+  let eqSaved = null, eqLoaded = false;
+  const eqJson = () => JSON.stringify({ bands: EQ.bands, preset: EQ.preset, dirty: EQ.dirty, user: EQ.user, corr: EQ.corr });
+  function keepEq() {
+    if (!eqLoaded) return;
+    const j = eqJson();
+    if (j !== eqSaved) { eqSaved = j; invoke('eq_save', { json: j }).catch(e => console.warn('eq', e)); }
+  }
+  async function loadEq() {
+    try {
+      const o = JSON.parse(await invoke('eq_load'));
+      if (o && Array.isArray(o.bands) && o.bands.length) {
+        EQ.bands = o.bands.slice(0, EQ_MAX).map(b => ({ f: clamp(+b.f || 1000, 20, 20000), g: clamp(+b.g || 0, -15, 15), q: clamp(+b.q || 1, 0.3, 10) }));
+        if (typeof o.preset === 'string') EQ.preset = o.preset;
+        EQ.dirty = !!o.dirty;
+        if (o.user && typeof o.user === 'object') EQ.user = o.user;
+        if (typeof o.corr === 'boolean') EQ.corr = o.corr;
+      }
+    } catch (e) { console.warn('eq', e); }
+    eqLoaded = true; eqSaved = eqJson();
+    if (key() === 'menu') render();
+  }
+  // dragging a point changes the EQ without a full redraw, so check a few times a second
+  setInterval(() => { keepEq(); keepSound(); }, 40);
+
   async function loadProfiles() {
     try {
       const list = JSON.parse(await invoke('profiles_load'));
@@ -565,11 +627,12 @@
   renderMock = function () {
     baseMock();
     const m = document.getElementById('mock');
-    if (m) m.lastElementChild.textContent = '· 음악 EQ는 아직 견본이에요';
+    if (m) m.lastElementChild.remove();
   };
 
   loadDevices();
   loadProfiles();
+  loadEq();
   // still waiting for a restart from before (the mark is cleared once the PC has restarted)
   invoke('restart_pending').then(p => { if (p) restartLock(); }).catch(() => {});
 })();
