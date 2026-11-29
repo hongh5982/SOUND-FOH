@@ -119,6 +119,45 @@ async fn profiles_save(app: tauri::AppHandle, json: String) -> Result<(), String
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
 }
 
+// ---------- restart after Equalizer APO is switched on ----------
+// The correction only takes effect after a PC restart. The mark holds the time it was set; the mark is
+// cleared once Windows reports a start after that time.
+fn restart_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("restart-pending.txt"))
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[tauri::command]
+async fn restart_mark(app: tauri::AppHandle) -> Result<(), String> {
+    std::fs::write(restart_path(&app)?, now_secs().to_string()).map_err(|e| e.to_string())
+}
+
+/// True until the PC has restarted since the mark. A restart clears the mark.
+#[tauri::command]
+async fn restart_pending(app: tauri::AppHandle) -> Result<bool, String> {
+    let p = restart_path(&app)?;
+    let Ok(s) = std::fs::read_to_string(&p) else { return Ok(false) };
+    let set: u64 = s.trim().parse().unwrap_or(0);
+    match eapo::boot_unix() {
+        Some(boot) if boot > set => {
+            let _ = std::fs::remove_file(&p);
+            Ok(false)
+        }
+        _ => Ok(true),
+    }
+}
+
+/// Restarts the PC in 5 seconds, so the user has a moment to save what they are doing.
+#[tauri::command]
+fn system_restart() -> Result<(), String> {
+    std::process::Command::new("shutdown").args(["/r", "/t", "5"]).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -153,7 +192,10 @@ pub fn run() {
             eapo_enable,
             eapo_write,
             profiles_load,
-            profiles_save
+            profiles_save,
+            restart_mark,
+            restart_pending,
+            system_restart
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sound FOH");

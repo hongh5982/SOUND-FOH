@@ -70,6 +70,10 @@ pub fn write_correction(_text: &str) -> Result<(), String> {
 pub fn helper_main() -> Option<i32> {
     None
 }
+#[cfg(not(windows))]
+pub fn boot_unix() -> Option<u64> {
+    None
+}
 
 #[cfg(windows)]
 mod win {
@@ -248,6 +252,13 @@ mod win {
             }
             Ok(code)
         }
+    }
+
+    /// When this PC last started, in seconds since 1970: now minus the time since start.
+    pub fn boot_unix() -> Option<u64> {
+        let up = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 1000;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        now.checked_sub(up)
     }
 
     /// Entry for the elevated copy: `--eapo-helper enable <guid> <result file>`.

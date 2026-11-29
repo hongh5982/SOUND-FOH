@@ -127,6 +127,8 @@
     Object.assign(TAKE, { on: true, layout: null, played: 0, done: false, err: null, meter: -120, t0: performance.now(), busy: false, finishing: false, noisePeak: -120 });
     try {
       await clearCorrection();      // measure the speakers as they are, without Sound FOH's correction
+      await countdown('측정 시작까지');
+      if (!TAKE.on) return;
       TAKE.layout = await invoke('measure_start', {
         output: devId[S.out], input: devId[S.inp], channel: chIndex(), phases: list, level: Math.max(0, Math.min(1, S.outLvl / 100)),
       });
@@ -351,11 +353,45 @@
     b.disabled = true;
     invoke('tone_stop'); tone = null; S.tone = false;
     note('스피커 보정을 준비하고 있어요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.');
-    try { await ensureEapo(dev); } catch (err) { console.warn('eapo', err); }
+    let fresh = false;
+    try { fresh = !(await eapoStatus(dev)).enabled; await ensureEapo(dev); } catch (err) { console.warn('eapo', err); }
     EAPO.asked.add(dev); if (devId[S.out]) EAPO.asked.add(devId[S.out]);
     b.disabled = false;
+    // a speaker switched on for the first time needs a PC restart before the correction is heard
+    if (fresh && EAPO.st[dev]?.enabled) { await invoke('restart_mark').catch(() => {}); return restartLock(); }
     passNext = true; try { (document.querySelector('[data-act="next"]') || b).click(); } finally { passNext = false; }
   }, true);
+
+  // ---------- restart lock: nothing moves on until the PC has restarted ----------
+  function restartLock() {
+    if (document.getElementById('restart-lock')) return;
+    const d = document.createElement('div');
+    d.id = 'restart-lock';
+    d.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;padding:24px;';
+    d.innerHTML = '<div style="max-width:420px;text-align:center;color:#fff;line-height:1.6">'
+      + '<h2 style="font-size:22px;margin:0 0 12px">PC를 다시 시작해야 보정이 적용돼요</h2>'
+      + '<p style="color:#bbb;margin:0 0 24px">다시 시작하기 전에는 다음 화면으로 넘어갈 수 없어요.</p>'
+      + '<button class="btn primary" id="restart-go">지금 다시 시작</button>'
+      + '<p id="restart-msg" style="color:#ff5a52;font-size:14px;margin:12px 0 0"></p></div>';
+    document.body.appendChild(d);
+    d.querySelector('#restart-go').addEventListener('click', async () => {
+      const msg = d.querySelector('#restart-msg');
+      try { await invoke('system_restart'); msg.style.color = '#bbb'; msg.textContent = '5초 뒤에 PC가 다시 시작돼요.'; }
+      catch (e) { msg.textContent = 'PC를 다시 시작하지 못했어요. 직접 다시 시작해 주세요. ' + e; }
+    });
+  }
+  // a short countdown before each recording, so the room and the speakers are ready
+  async function countdown(label) {
+    for (let i = 5; i > 0; i--) { countNote(`${label} ${i}`); await wait(1000); }
+    countNote('');
+  }
+  function countNote(msg) {
+    const body = document.querySelector('#main .body') || document.querySelector('#main');
+    if (!body) return;
+    let p = body.querySelector('.engine-count');
+    if (!p) { p = document.createElement('p'); p.className = 'engine-count'; p.style.cssText = 'font-size:18px;margin:12px 0 0;'; body.appendChild(p); }
+    p.textContent = msg;
+  }
 
   // ---------- check measurements during tuning ----------
   const CHECK = { on: false };
@@ -364,6 +400,8 @@
     const live = () => TUNE.id === id && tuneAlive();
     CHECK.on = true;
     try {
+      await countdown('확인 측정까지');
+      if (!live()) return null;
       const L = await invoke('measure_start', { output: devId[S.out], input: devId[S.inp], channel: chIndex(), phases: ['noise', 'L', 'R'], level: Math.max(0, Math.min(1, S.outLvl / 100)) });
       const t0 = performance.now(), limit = L.total / L.out_rate * 1000 + 6000;
       for (;;) {
@@ -488,4 +526,6 @@
 
   loadDevices();
   loadProfiles();
+  // still waiting for a restart from before (the mark is cleared once the PC has restarted)
+  invoke('restart_pending').then(p => { if (p) restartLock(); }).catch(() => {});
 })();
