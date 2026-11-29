@@ -564,11 +564,7 @@
     if (EQ.bypass) return '';
     const bands = EQ.bands.filter(b => Math.abs(b.g) >= 0.05);
     if (!bands.length) return '';
-    // turn everything down by the highest lift, so raising a band never clips
-    let top = 0;
-    for (let i = 0; i < 240; i++) { const f = 20 * Math.pow(1000, i / 239); top = Math.max(top, bands.reduce((a, b) => a + bellDb(b, f), 0)); }
-    const out = ['# Music EQ', 'Channel: all'];
-    if (top >= 0.05) out.push(`Preamp: ${(-top).toFixed(1)} dB`);
+    const out = ['# Music EQ'];
     bands.forEach(b => out.push(`Filter: ON PK Fc ${Math.round(b.f)} Hz Gain ${b.g.toFixed(1)} dB Q ${b.q.toFixed(2)}`));
     return out.join('\r\n') + '\r\n';
   }
@@ -611,7 +607,7 @@
     if (key() === 'menu') render();
   }
   // dragging a point changes the EQ without a full redraw, so check a few times a second
-  setInterval(() => { keepEq(); keepSound(); }, 200);
+  setInterval(() => { keepEq(); keepSound(); }, 40);
 
   async function loadProfiles() {
     try {

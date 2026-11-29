@@ -17,7 +17,7 @@
 - 보정은 Equalizer APO 설정 폴더의 `soundfoh.txt`에만 쓰고, `config.txt`에는 `Include: soundfoh.txt` 한 줄만 더함. 측정할 때는 이 파일을 비움
 - 프로필은 `%APPDATA%\com.sfoh.app\profiles.json`에 저장, 프로필을 바꾸면 보정도 바뀜
 - 튜닝 첫 회에 소리가 실제로 바뀌었는지 확인하고, 안 바뀌면 Equalizer APO 연결 방식(SFX/EFX, SFX/MFX, LFX/GFX)을 바꿔 다시 확인
-- 음악 EQ: 바꾸는 즉시 `soundfoh.txt`에 반영 (스피커 보정 뒤에 더함). 올린 밴드만큼 전체 소리를 자동으로 낮춰 찌그러짐 방지. "끄고 비교하기"는 음악 EQ만, 보정 스위치는 보정만 끔
+- 음악 EQ: 바꾸는 즉시 `soundfoh.txt`에 반영 (스피커 보정 뒤에 더함). 자동 음량 조절은 하지 않아요. "끄고 비교하기"는 음악 EQ만, 보정 스위치는 보정만 끔
 - 메인 메뉴의 "측정 결과"와 프로필의 "결과 보기"로 그 프로필의 측정 결과(주파수·위상·임펄스·잔향)를 다시 볼 수 있음. 측정값은 프로필과 함께 저장
 - 음악 EQ, 고른 프리셋, 내 프리셋은 `%APPDATA%\com.sfoh.app\eq.json`에 저장
 
