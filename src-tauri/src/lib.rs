@@ -119,6 +119,22 @@ async fn profiles_save(app: tauri::AppHandle, json: String) -> Result<(), String
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
 }
 
+// ---------- music EQ and my presets (one JSON file in the app's data folder) ----------
+#[tauri::command]
+async fn eq_load(app: tauri::AppHandle) -> Result<String, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(std::fs::read_to_string(dir.join("eq.json")).unwrap_or_else(|_| "null".into()))
+}
+
+#[tauri::command]
+async fn eq_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let (p, tmp) = (dir.join("eq.json"), dir.join("eq.tmp"));
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
 // ---------- restart after Equalizer APO is switched on ----------
 // The correction only takes effect after a PC restart. The mark holds the time it was set; the mark is
 // cleared once Windows reports a start after that time.
@@ -193,6 +209,8 @@ pub fn run() {
             eapo_write,
             profiles_load,
             profiles_save,
+            eq_load,
+            eq_save,
             restart_mark,
             restart_pending,
             system_restart

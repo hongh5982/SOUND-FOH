@@ -542,11 +542,63 @@
     if (!loaded) return;
     const j = JSON.stringify(PROF);
     if (j !== saved) { saved = j; invoke('profiles_save', { json: j }).catch(e => console.warn('profiles', e)); }
-    // outside measuring and tuning, the speaker plays with the current profile's correction
-    if (!['menu', 'profiles', 'settings', 'done'].includes(key()) || !EAPO.seen) return;
-    const c = curProf(), want = c && c.plan ? TUNER.text(c.plan) : '';
-    if (want !== EAPO.applied) { EAPO.applied = want; invoke('eapo_write', { text: want }).catch(() => { EAPO.applied = undefined; }); }
   }
+
+  // ---------- what the speaker plays with outside measuring and tuning ----------
+  // the current profile's correction (unless switched off), then the music EQ (unless "끄고 비교하기")
+  function musicText() {
+    if (EQ.bypass) return '';
+    const bands = EQ.bands.filter(b => Math.abs(b.g) >= 0.05);
+    if (!bands.length) return '';
+    // turn everything down by the highest lift, so raising a band never clips
+    let top = 0;
+    for (let i = 0; i < 240; i++) { const f = 20 * Math.pow(1000, i / 239); top = Math.max(top, bands.reduce((a, b) => a + bellDb(b, f), 0)); }
+    const out = ['# Music EQ', 'Channel: all'];
+    if (top >= 0.05) out.push(`Preamp: ${(-top).toFixed(1)} dB`);
+    bands.forEach(b => out.push(`Filter: ON PK Fc ${Math.round(b.f)} Hz Gain ${b.g.toFixed(1)} dB Q ${b.q.toFixed(2)}`));
+    return out.join('\r\n') + '\r\n';
+  }
+  function soundText() {
+    const c = curProf(), corr = EQ.corr && c && c.plan ? TUNER.text(c.plan) : '';
+    return corr + musicText();
+  }
+  let failAt = 0;
+  function keepSound() {
+    if (!loaded || !['menu', 'profiles', 'settings', 'done'].includes(key())) return;
+    const want = soundText();
+    if (want === EAPO.applied || EAPO.writing || performance.now() - failAt < 5000) return;
+    EAPO.writing = true;
+    invoke('eapo_write', { text: want })
+      .then(() => { EAPO.applied = want; EAPO.seen = true; })
+      .catch(() => { failAt = performance.now(); })
+      .finally(() => { EAPO.writing = false; });
+  }
+
+  // ---------- music EQ and my presets: kept in the app's data folder ----------
+  let eqSaved = null, eqLoaded = false;
+  const eqJson = () => JSON.stringify({ bands: EQ.bands, preset: EQ.preset, dirty: EQ.dirty, user: EQ.user, corr: EQ.corr });
+  function keepEq() {
+    if (!eqLoaded) return;
+    const j = eqJson();
+    if (j !== eqSaved) { eqSaved = j; invoke('eq_save', { json: j }).catch(e => console.warn('eq', e)); }
+  }
+  async function loadEq() {
+    try {
+      const o = JSON.parse(await invoke('eq_load'));
+      if (o && Array.isArray(o.bands) && o.bands.length) {
+        EQ.bands = o.bands.slice(0, EQ_MAX).map(b => ({ f: clamp(+b.f || 1000, 20, 20000), g: clamp(+b.g || 0, -15, 15), q: clamp(+b.q || 1, 0.3, 10) }));
+        if (typeof o.preset === 'string') EQ.preset = o.preset;
+        EQ.dirty = !!o.dirty;
+        if (o.user && typeof o.user === 'object') EQ.user = o.user;
+        if (typeof o.corr === 'boolean') EQ.corr = o.corr;
+      }
+    } catch (e) { console.warn('eq', e); }
+    eqLoaded = true; eqSaved = eqJson();
+    if (key() === 'menu') render();
+  }
+  // dragging a point changes the EQ without a full redraw, so check a few times a second
+  setInterval(() => { keepEq(); keepSound(); }, 200);
+
   async function loadProfiles() {
     try {
       const list = JSON.parse(await invoke('profiles_load'));
@@ -565,11 +617,12 @@
   renderMock = function () {
     baseMock();
     const m = document.getElementById('mock');
-    if (m) m.lastElementChild.textContent = '· 음악 EQ는 아직 견본이에요';
+    if (m) m.lastElementChild.remove();
   };
 
   loadDevices();
   loadProfiles();
+  loadEq();
   // still waiting for a restart from before (the mark is cleared once the PC has restarted)
   invoke('restart_pending').then(p => { if (p) restartLock(); }).catch(() => {});
 })();
