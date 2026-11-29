@@ -86,11 +86,11 @@ async fn eapo_status(device: String) -> eapo::Status {
 
 /// Switches Equalizer APO on for the speaker. Windows asks for administrator rights once.
 #[tauri::command]
-async fn eapo_enable(ctl: State<'_, AudioCtl>, device: String) -> Result<eapo::Status, String> {
+async fn eapo_enable(ctl: State<'_, AudioCtl>, device: String, mode: Option<String>) -> Result<eapo::Status, String> {
     ctl.tone_stop();
     ctl.meter_stop();
     ctl.measure_stop();
-    eapo::enable(&device)
+    eapo::enable(&device, mode.as_deref().unwrap_or("auto"))
 }
 
 /// Replaces Sound FOH's correction (soundfoh.txt). An empty text means no correction.

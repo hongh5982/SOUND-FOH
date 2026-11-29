@@ -21,6 +21,30 @@ pub struct Status {
     pub config_dir: Option<String>,
     /// When the speaker isn't found: every Windows speaker name the app looked at, for the error message.
     pub names: Vec<String>,
+    /// How Equalizer APO is attached to the device: "lfxgfx", "sfxmfx" or "sfxefx".
+    pub mode: Option<String>,
+    /// Windows' "audio enhancements" switch is off for the device, which stops Equalizer APO.
+    pub enh_off: bool,
+}
+
+pub const PRE: &str = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}";
+pub const POST: &str = "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}";
+/// The ways Equalizer APO can be attached to a device, in the order Sound FOH tries them.
+pub const MODES: [&str; 3] = ["sfxefx", "sfxmfx", "lfxgfx"];
+
+/// Which way Equalizer APO is attached, from the device's LFX, GFX, SFX, MFX, EFX values
+/// (the same rule as Equalizer APO's Device Selector).
+pub fn mode_of(v: &[String]) -> Option<&'static str> {
+    let is = |i: usize, g: &str| v.get(i).map_or(false, |s| s.eq_ignore_ascii_case(g));
+    if is(0, PRE) || is(1, POST) {
+        Some("lfxgfx")
+    } else if is(2, PRE) && is(3, POST) {
+        Some("sfxmfx")
+    } else if is(2, PRE) || is(4, POST) {
+        Some("sfxefx")
+    } else {
+        None
+    }
 }
 
 /// "3|Speakers (Realtek Audio)" -> "Speakers (Realtek Audio)"
@@ -59,7 +83,7 @@ pub fn status(_device: &str) -> Status {
     Status::default()
 }
 #[cfg(not(windows))]
-pub fn enable(_device: &str) -> Result<Status, String> {
+pub fn enable(_device: &str, _mode: &str) -> Result<Status, String> {
     Err("Windows에서만 쓸 수 있어요".into())
 }
 #[cfg(not(windows))]
@@ -84,8 +108,6 @@ mod win {
     use winreg::enums::*;
     use winreg::RegKey;
 
-    const PRE: &str = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}";
-    const POST: &str = "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}";
     const FX: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}";
     const MODE: &str = "{d3993a3f-99c2-4402-b5ec-a92a0367664b}";
     const DEFAULT_MODE: &str = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}";
@@ -180,6 +202,8 @@ mod win {
         let installed = install_dir().map_or(false, |d| d.join("EqualizerAPO.dll").is_file());
         let guid = find_endpoint(device_name(device));
         let names = if guid.is_none() { render_names() } else { Vec::new() };
+        let vals = guid.as_deref().and_then(fx_values);
+        let enh_off = guid.as_deref().and_then(|g| read(&format!(r"{RENDER}\{g}\FxProperties"))).map_or(false, |k| k.get_value::<u32, _>(DISABLE_ENH).map_or(false, |v| v != 0));
         Status {
             installed,
             found: guid.is_some(),
@@ -187,6 +211,8 @@ mod win {
             config_dir: config_dir().map(|p| p.to_string_lossy().into_owned()),
             guid,
             names,
+            mode: vals.as_deref().and_then(mode_of).map(String::from),
+            enh_off,
         }
     }
 
@@ -204,7 +230,11 @@ mod win {
     // ---------- switching a device on (runs elevated, in a second copy of the app) ----------
 
     /// Asks Windows for administrator rights once and switches Equalizer APO on for the speaker.
-    pub fn enable(device: &str) -> Result<Status, String> {
+    /// `mode` is "auto" (keep what is there, or pick one for the driver) or one of [`MODES`].
+    pub fn enable(device: &str, mode: &str) -> Result<Status, String> {
+        if mode != "auto" && !MODES.contains(&mode) {
+            return Err("bad mode".into());
+        }
         let st = status(device);
         if !st.installed {
             return Err("Equalizer APO가 설치돼 있지 않아요".into());
@@ -213,7 +243,7 @@ mod win {
         let result = std::env::temp_dir().join(format!("soundfoh-helper-{}.txt", std::process::id()));
         let _ = std::fs::remove_file(&result);
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let args = format!("--eapo-helper enable {guid} \"{}\"", result.display());
+        let args = format!("--eapo-helper enable {guid} \"{}\" {mode}", result.display());
         let code = run_elevated(&exe.to_string_lossy(), &args)?;
         let msg = std::fs::read_to_string(&result).unwrap_or_default();
         let _ = std::fs::remove_file(&result);
@@ -261,15 +291,16 @@ mod win {
         now.checked_sub(up)
     }
 
-    /// Entry for the elevated copy: `--eapo-helper enable <guid> <result file>`.
+    /// Entry for the elevated copy: `--eapo-helper enable <guid> <result file> [mode]`.
     pub fn helper_main() -> Option<i32> {
         let args: Vec<String> = std::env::args().collect();
         if args.get(1).map(String::as_str) != Some("--eapo-helper") {
             return None;
         }
         let out = args.get(4).cloned();
+        let mode = args.get(5).map(String::as_str).unwrap_or("auto");
         let r = match (args.get(2).map(String::as_str), args.get(3)) {
-            (Some("enable"), Some(guid)) => helper_enable(guid),
+            (Some("enable"), Some(guid)) => helper_enable(guid, mode),
             _ => Err("bad arguments".into()),
         };
         if let (Err(e), Some(p)) = (&r, &out) {
@@ -278,14 +309,33 @@ mod win {
         Some(if r.is_ok() { 0 } else { 2 })
     }
 
-    fn helper_enable(guid: &str) -> Result<(), String> {
+    fn helper_enable(guid: &str, mode: &str) -> Result<(), String> {
         if !guid.starts_with('{') || guid.contains('\\') {
             return Err("bad device".into());
         }
         check_registration()?;
-        if !is_enabled(guid) {
-            install(guid)?;
+        let want = Mode::parse(mode);
+        if mode != "auto" && want.is_none() {
+            return Err("bad mode".into());
         }
+        let now = fx_values(guid).as_deref().and_then(mode_of).and_then(Mode::parse);
+        match (now, want) {
+            (None, _) => {
+                if is_enabled(guid) {
+                    uninstall(guid)?; // attached in a way Sound FOH doesn't know: start clean
+                }
+                install(guid, want)?
+            }
+            (Some(a), Some(b)) if a != b => {
+                // attached another way that didn't work: put the driver's own values back, then attach again
+                uninstall(guid)?;
+                install(guid, want)?;
+            }
+            _ => {}
+        }
+        // Equalizer APO only runs when Windows' audio enhancements are on for the device
+        let fx = open_fx(guid)?;
+        let _ = fx.delete_value(DISABLE_ENH);
         prepare_config()?;
         restart_audio();
         Ok(())
@@ -312,8 +362,77 @@ mod win {
         SfxMfx,
         SfxEfx,
     }
+    impl Mode {
+        fn parse(s: &str) -> Option<Mode> {
+            match s {
+                "lfxgfx" => Some(Mode::LfxGfx),
+                "sfxmfx" => Some(Mode::SfxMfx),
+                "sfxefx" => Some(Mode::SfxEfx),
+                _ => None,
+            }
+        }
+    }
 
-    fn install(guid: &str) -> Result<(), String> {
+    /// Opens the device's FxProperties for writing; some PCs need the key's owner and rights changed first.
+    fn open_fx(guid: &str) -> Result<RegKey, String> {
+        let dev_path = format!(r"{RENDER}\{guid}");
+        let fx_path = format!(r"{dev_path}\FxProperties");
+        let flags = KEY_ALL_ACCESS | KEY_WOW64_64KEY;
+        match hklm().create_subkey_with_flags(&fx_path, flags) {
+            Ok((k, _)) => Ok(k),
+            Err(_) => {
+                take_ownership(&dev_path);
+                make_writable(&dev_path);
+                take_ownership(&fx_path);
+                make_writable(&fx_path);
+                hklm().create_subkey_with_flags(&fx_path, flags).map(|(k, _)| k).map_err(|e| format!("장치 설정을 바꿀 수 없어요: {e}"))
+            }
+        }
+    }
+
+    /// Puts back the driver's own values that Equalizer APO's backup holds (Device Selector's uninstall).
+    fn uninstall(guid: &str) -> Result<(), String> {
+        let names: Vec<String> = [1, 2, 5, 6, 7].iter().map(|i| fx_name(*i)).collect();
+        let child_path = format!(r"{APP}\Child APOs\{guid}");
+        let backup: Option<Vec<String>> = read(&child_path).map(|k| names.iter().map(|n| k.get_value::<String, _>(n).unwrap_or_default()).collect());
+        let fx = open_fx(guid)?;
+        match backup {
+            Some(b) if b.first().map(String::as_str) == Some(NOKEY) => {
+                // the device had no FxProperties at all: clear it out
+                drop(fx);
+                let dev = hklm().open_subkey_with_flags(format!(r"{RENDER}\{guid}"), KEY_ALL_ACCESS | KEY_WOW64_64KEY);
+                let gone = dev.map_or(false, |d| d.delete_subkey_all("FxProperties").is_ok());
+                if !gone {
+                    let fx = open_fx(guid)?;
+                    for n in &names {
+                        let _ = fx.delete_value(n);
+                    }
+                }
+            }
+            Some(b) => {
+                for (n, v) in names.iter().zip(&b) {
+                    if v == NOVALUE {
+                        let _ = fx.delete_value(n);
+                    } else if !v.is_empty() {
+                        fx.set_value(n, v).map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            None => {
+                // no backup: only take Equalizer APO's own values away
+                for n in &names {
+                    let v: String = fx.get_value(n).unwrap_or_default();
+                    if v.eq_ignore_ascii_case(PRE) || v.eq_ignore_ascii_case(POST) {
+                        let _ = fx.delete_value(n);
+                    }
+                }
+            }
+        }
+        let _ = hklm().delete_subkey_with_flags(&child_path, KEY_WOW64_64KEY);
+        Ok(())
+    }
+
+    fn install(guid: &str, forced: Option<Mode>) -> Result<(), String> {
         let dev_path = format!(r"{RENDER}\{guid}");
         let fx_path = format!(r"{dev_path}\FxProperties");
         let names: Vec<String> = [1, 2, 5, 6, 7].iter().map(|i| fx_name(*i)).collect();
@@ -325,7 +444,9 @@ mod win {
         let real = |s: &String| s != NOKEY && s != NOVALUE && !s.is_empty();
         let multi = existing.as_ref().map_or(false, |k| [13, 14, 15].iter().any(|i| k.get_raw_value(fx_name(*i)).is_ok()));
         let combined = read(&format!(r"{dev_path}\Properties")).map_or(false, |p| p.get_raw_value(P_COMBINED).is_ok());
-        let mode = if (real(&orig[0]) || real(&orig[1])) && !orig[2..].iter().any(real) && !multi {
+        let mode = if let Some(m) = forced {
+            m
+        } else if (real(&orig[0]) || real(&orig[1])) && !orig[2..].iter().any(real) && !multi {
             Mode::LfxGfx
         } else if combined {
             Mode::SfxMfx
@@ -353,15 +474,7 @@ mod win {
         let _ = child.delete_value("DisableAutomaticAdjustment");
         child.set_value("Version", &"2").map_err(|e| e.to_string())?;
 
-        // open FxProperties for writing; some PCs need the key's owner and rights changed first
-        let fx = match hklm().create_subkey_with_flags(&fx_path, flags) {
-            Ok((k, _)) => k,
-            Err(_) => {
-                take_ownership(&dev_path);
-                make_writable(&dev_path);
-                hklm().create_subkey_with_flags(&fx_path, flags).map_err(|e| format!("장치 설정을 바꿀 수 없어요: {e}"))?.0
-            }
-        };
+        let fx = open_fx(guid)?;
         if existing.is_none() {
             fx.set_value(FX_TITLE, &"Equalizer APO").map_err(|e| e.to_string())?;
         }
@@ -509,6 +622,15 @@ mod tests {
         assert_eq!(with_include(""), Some("Include: soundfoh.txt\r\n".into()));
         assert_eq!(with_include("a\r\n  include: SOUNDFOH.txt \r\n"), None);
         assert_eq!(device_name("2|Speakers (USB)"), "Speakers (USB)");
+    }
+    #[test]
+    fn mode_is_read_like_device_selector() {
+        let v = |a: [&str; 5]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(mode_of(&v([PRE, POST, "!VALUE", "!VALUE", "!VALUE"])), Some("lfxgfx"));
+        assert_eq!(mode_of(&v(["!VALUE", "!VALUE", PRE, POST, "!VALUE"])), Some("sfxmfx"));
+        assert_eq!(mode_of(&v(["!VALUE", "!VALUE", PRE, "{x}", POST])), Some("sfxefx"));
+        assert_eq!(mode_of(&v(["!VALUE", "!VALUE", &PRE.to_lowercase(), "!VALUE", "!VALUE"])), Some("sfxefx"));
+        assert_eq!(mode_of(&v(["{a}", "{b}", "{c}", "{d}", "{e}"])), None);
     }
     #[test]
     fn names_match_without_spaces() {

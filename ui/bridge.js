@@ -305,15 +305,22 @@
   const realTune = () => real() && ANA && devId[S.out] && devId[S.inp] && chIndex() >= 0;
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
   const errText = (e) => String(e && e.message || e).replace(/^denied: /, '');
+  const EAPO_MODES = ['sfxefx', 'sfxmfx', 'lfxgfx'];   // the ways Equalizer APO can be attached, in try order
+  // small per-PC notes; the app works the same when storage is unavailable
+  function store(k, v) {
+    try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }
+    catch (_) { return null; }
+  }
 
   async function eapoStatus(dev) {
     try { const st = await invoke('eapo_status', { device: dev }); EAPO.st[dev] = st; if (st.enabled) EAPO.seen = true; return st; }
     catch (e) { return { installed: false, found: false, enabled: false }; }
   }
-  // switches Equalizer APO on for the speaker; Windows asks for permission once
-  async function ensureEapo(dev) {
+  // switches Equalizer APO on for the speaker; Windows asks for permission once.
+  // mode 'auto' keeps a working connection as it is; a named mode attaches Equalizer APO that way instead.
+  async function ensureEapo(dev, mode = 'auto') {
     let st = await eapoStatus(dev);
-    if (st.enabled) return st;
+    if (st.enabled && !st.enh_off && (mode === 'auto' || st.mode === mode)) return st;
     if (!st.installed) throw new Error('Equalizer APO가 설치돼 있지 않아요. Sound FOH를 다시 설치해 주세요.');
     if (!st.found) {
       const want = OUTPUTS.find(o => o.id === S.out)?.name || '';
@@ -321,7 +328,7 @@
       throw new Error(`이 스피커를 Windows 오디오 장치 목록에서 찾지 못했어요. 찾는 이름: ${want}. Windows에 있는 장치: ${seen}`);
     }
     const name = OUTPUTS.find(o => o.id === S.out)?.name;
-    try { st = await invoke('eapo_enable', { device: dev }); }
+    try { st = await invoke('eapo_enable', { device: dev, mode }); }
     catch (e) { throw new Error(String(e) === 'cancelled' ? 'Windows에서 허락하지 않아서 보정을 켜지 못했어요.' : '보정을 켜지 못했어요: ' + e); }
     EAPO.st[dev] = st;
     if (!st.enabled) throw new Error('보정을 켰지만 장치에 반영되지 않았어요. PC를 다시 시작한 뒤 해 보세요.');
@@ -442,6 +449,42 @@
     const phase = (ph) => { TUNE.ph = ph; TUNE.t0 = performance.now(); TUNE.prog = 0; render(); };
     const base = TUNE.base, issues = ISSUES.slice();
     let plan = null, last = base;
+    const check = async () => {
+      phase(2);
+      const t = await recordCheck(id);
+      if (!t || !live()) return null;
+      const takes = {};
+      Object.entries(t.runs).forEach(([ph, x]) => { takes[ph] = { ir: x.ir, peak: x.peak, arrivalMs: x.delayMs }; });
+      return ANALYSIS.run(takes, t.fs);
+    };
+    // The correction didn't change the sound: the driver needs Equalizer APO attached another way.
+    // Try the other ways; then a PC restart; after that, say the device can't be used.
+    const reattach = async () => {
+      const st0 = EAPO.st[devId[S.out]] || {}, memo = 'sfoh-noapo-' + (st0.guid || devId[S.out]);
+      const tried = [st0.mode];
+      for (const m of EAPO_MODES) {
+        if (tried.includes(m)) continue;
+        tried.push(m);
+        phase(1);
+        countNote('연결 방식을 바꿔서 다시 확인해요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.');
+        await ensureEapo(devId[S.out], m);
+        countNote('');
+        if (!live()) return null;
+        await wait(1500);
+        const a = await check();
+        if (!a) return null;
+        if (TUNER.applied(base, a, plan) !== false) { store(memo, null); return a; }
+      }
+      if (!store(memo)) {
+        store(memo, '1');
+        try { await writeCorrection(TUNE.before || ''); } catch (_) { /* restart comes first */ }
+        TUNE.applied = false; stopLoop();
+        await invoke('restart_mark').catch(() => {});
+        restartLock();
+        return null;
+      }
+      throw new Error('이 장치는 Windows 소리 효과를 막고 있어서 Sound FOH 보정을 쓸 수 없어요. 다른 출력 장치를 골라 주세요.');
+    };
     try {
       for (let round = 1; round <= TMAX; round++) {
         TUNE.round = round; phase(0);
@@ -455,12 +498,13 @@
         Object.assign(TUNE, { plan, applied: true, amt: 1, pred: TUNER.predict(base, plan) });
         await wait(1500);                      // Equalizer APO picks the new file up by itself
         if (!live()) return;
-        phase(2);
-        const t = await recordCheck(id);
-        if (!t || !live()) return;
-        const takes = {};
-        Object.entries(t.runs).forEach(([ph, x]) => { takes[ph] = { ir: x.ir, peak: x.peak, arrivalMs: x.delayMs }; });
-        last = ANALYSIS.run(takes, t.fs);
+        last = await check();
+        if (!last) return;
+        if (round === 1) {
+          const ok = TUNER.applied(base, last, plan);
+          if (ok === false) { last = await reattach(); if (!last) return; }
+          else if (ok) store('sfoh-noapo-' + (EAPO.st[devId[S.out]]?.guid || devId[S.out]), null);
+        }
         TUNE.after = last;
         TUNE.done = TUNER.fixed(issues, last);
         console.log('tune round', round, TUNER.text(plan), last);

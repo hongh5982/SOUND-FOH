@@ -209,6 +209,24 @@ const TUNER = (() => {
     return before.map((it, i) => [it, i]).filter(([it]) => it.kind === 'tune' && !still(it)).map(([, i]) => i);
   }
 
-  return { first, refine, good, text, predict, fixed, filterDb, sumDb, LIM };
+  // Did the correction reach the speaker? Compares the measured change with the change the filters should
+  // make, where they should make one. true / false, or null when the plan changes too little to tell.
+  function applied(before, after, plan) {
+    const freqs = before.freqs;
+    let num = 0, den = 0, n = 0;
+    ['L', 'R'].forEach(c => {
+      const ch = plan.ch[c]; if (!ch || !before.fr[c] || !after.fr[c]) return;
+      const p = sumDb(ch.filters, freqs), pl = level(freqs, p);
+      const m = after.fr[c].map((v, i) => v - before.fr[c][i]), ml = level(freqs, m);
+      freqs.forEach((f, i) => {
+        const pv = p[i] - pl; if (Math.abs(pv) <= 1.5) return;
+        num += (m[i] - ml) * pv; den += pv * pv; n++;
+      });
+    });
+    if (n < 4 || den === 0) return null;
+    return num / den > 0.35;
+  }
+
+  return { first, refine, good, text, predict, fixed, applied, filterDb, sumDb, LIM };
 })();
 if (typeof module !== 'undefined') module.exports = TUNER;
