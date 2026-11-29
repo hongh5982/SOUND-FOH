@@ -28,6 +28,14 @@ pub fn device_name(id: &str) -> &str {
     id.split_once('|').map(|(_, n)| n).unwrap_or(id)
 }
 
+/// Two speaker names mean the same device. Windows writes "Out 1-2 (MOTU M Series)" in one place and
+/// "Out 1-2(MOTU M Series)" in another, so spaces and letter case are ignored.
+pub fn same_name(a: &str, b: &str) -> bool {
+    let key = |s: &str| s.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect::<String>();
+    let (a, b) = (key(a), key(b));
+    !a.is_empty() && a == b
+}
+
 /// Adds the Include line to an Equalizer APO config.txt, keeping everything else.
 pub fn with_include(config: &str) -> Option<String> {
     let has = config.lines().any(|l| l.trim().eq_ignore_ascii_case(INCLUDE_LINE));
@@ -118,10 +126,9 @@ mod win {
     }
 
     /// Finds the render endpoint for a speaker name as the device list shows it (Windows' friendly name,
-    /// the same property cpal reads). Names are compared ignoring case and surrounding spaces.
+    /// the same property cpal reads). Names are compared ignoring case and all spaces.
     pub fn find_endpoint(name: &str) -> Option<String> {
         let render = read(RENDER)?;
-        let want = name.trim().to_lowercase();
         let mut best: Option<(String, bool)> = None;
         for guid in render.enum_keys().flatten() {
             let Ok(dev) = render.open_subkey_with_flags(&guid, KEY_READ | KEY_WOW64_64KEY) else { continue };
@@ -130,7 +137,7 @@ mod win {
             let devn: String = props.get_value(P_DEVICE).unwrap_or_default();
             let friendly: String = props.get_value(P_FRIENDLY).unwrap_or_default();
             let names = [friendly, format!("{conn} ({devn})"), conn];
-            if !names.iter().any(|n| !n.is_empty() && n.trim().to_lowercase() == want) {
+            if !names.iter().any(|n| same_name(n, name)) {
                 continue;
             }
             let active = dev.get_value::<u32, _>("DeviceState").map(|s| s & 0xF == 1).unwrap_or(false);
@@ -491,5 +498,13 @@ mod tests {
         assert_eq!(with_include(""), Some("Include: soundfoh.txt\r\n".into()));
         assert_eq!(with_include("a\r\n  include: SOUNDFOH.txt \r\n"), None);
         assert_eq!(device_name("2|Speakers (USB)"), "Speakers (USB)");
+    }
+    #[test]
+    fn names_match_without_spaces() {
+        assert!(same_name("Out 1-2(MOTU M Series)", "Out 1-2 (MOTU M Series)"));
+        assert!(same_name(" out 1-2 (motu m series) ", "Out 1-2 (MOTU M Series)"));
+        assert!(!same_name("내부 AUX 잭 (MOTU M Series)", "Out 1-2 (MOTU M Series)"));
+        assert!(!same_name("USB Out 1/2 (BEHRINGER FLOW 8 (Recording))", "Out 1-2 (MOTU M Series)"));
+        assert!(!same_name("", ""));
     }
 }
