@@ -1,4 +1,7 @@
 mod audio;
+mod eapo;
+
+pub use eapo::helper_main;
 
 use audio::{AudioCtl, DeviceList, Layout, TakeStatus};
 use tauri::ipc::Response;
@@ -75,6 +78,86 @@ async fn save_measurement(app: tauri::AppHandle, json: String) -> Result<String,
     Ok(path.to_string_lossy().into_owned())
 }
 
+// ---------- Equalizer APO ----------
+#[tauri::command]
+async fn eapo_status(device: String) -> eapo::Status {
+    eapo::status(&device)
+}
+
+/// Switches Equalizer APO on for the speaker. Windows asks for administrator rights once.
+#[tauri::command]
+async fn eapo_enable(ctl: State<'_, AudioCtl>, device: String, mode: Option<String>) -> Result<eapo::Status, String> {
+    ctl.tone_stop();
+    ctl.meter_stop();
+    ctl.measure_stop();
+    eapo::enable(&device, mode.as_deref().unwrap_or("auto"))
+}
+
+/// Replaces Sound FOH's correction (soundfoh.txt). An empty text means no correction.
+#[tauri::command]
+async fn eapo_write(text: String) -> Result<(), String> {
+    eapo::write_correction(&text)
+}
+
+// ---------- speaker profiles (one JSON file in the app's data folder) ----------
+fn profiles_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("profiles.json"))
+}
+
+#[tauri::command]
+async fn profiles_load(app: tauri::AppHandle) -> Result<String, String> {
+    Ok(std::fs::read_to_string(profiles_path(&app)?).unwrap_or_else(|_| "null".into()))
+}
+
+#[tauri::command]
+async fn profiles_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
+    let p = profiles_path(&app)?;
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+// ---------- restart after Equalizer APO is switched on ----------
+// The correction only takes effect after a PC restart. The mark holds the time it was set; the mark is
+// cleared once Windows reports a start after that time.
+fn restart_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("restart-pending.txt"))
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[tauri::command]
+async fn restart_mark(app: tauri::AppHandle) -> Result<(), String> {
+    std::fs::write(restart_path(&app)?, now_secs().to_string()).map_err(|e| e.to_string())
+}
+
+/// True until the PC has restarted since the mark. A restart clears the mark.
+#[tauri::command]
+async fn restart_pending(app: tauri::AppHandle) -> Result<bool, String> {
+    let p = restart_path(&app)?;
+    let Ok(s) = std::fs::read_to_string(&p) else { return Ok(false) };
+    let set: u64 = s.trim().parse().unwrap_or(0);
+    match eapo::boot_unix() {
+        Some(boot) if boot > set => {
+            let _ = std::fs::remove_file(&p);
+            Ok(false)
+        }
+        _ => Ok(true),
+    }
+}
+
+/// Restarts the PC in 5 seconds, so the user has a moment to save what they are doing.
+#[tauri::command]
+fn system_restart() -> Result<(), String> {
+    std::process::Command::new("shutdown").args(["/r", "/t", "5"]).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -104,7 +187,15 @@ pub fn run() {
             measure_status,
             measure_take,
             measure_stop,
-            save_measurement
+            save_measurement,
+            eapo_status,
+            eapo_enable,
+            eapo_write,
+            profiles_load,
+            profiles_save,
+            restart_mark,
+            restart_pending,
+            system_restart
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sound FOH");
