@@ -292,7 +292,12 @@
     ISSUES.length = 0;
     ANA.issues.forEach(it => ISSUES.push(it));
     S.openIssue = null; S.dIssue = null;
-    const a = ANA.arrival, tab = TABS.find(t => t[0] === 'ir');
+    anaText();
+  }
+  // the impulse tab says which speaker arrives first, for the measurement on screen
+  window.anaText = anaText;
+  function anaText() {
+    const a = ANA.arrival || {}, tab = TABS.find(t => t[0] === 'ir');
     if (tab && a.L != null && a.R != null) {
       const d = a.R - a.L;
       tab[2] = Math.abs(d) < 0.05 ? '소리가 마이크에 도착한 순간이에요. L과 R이 거의 동시에 도착해요.'
@@ -535,9 +540,18 @@
       name, date: new Date().toLocaleDateString('ko-KR'), dev: out ? out.name : '기본 출력 장치', cur: true,
       plan: TUNE.applied ? TUNE.plan : null,
       before: { L: r2(TUNE.base.fr.L), R: r2(TUNE.base.fr.R) }, after: { L: r2(after.L), R: r2(after.R) },
+      meas: keepAna(TUNE.base),
     });
     S.profName = name; EQ.corr = true;
   };
+  // the measurement behind a profile, rounded so the profile file stays small
+  function keepAna(a) {
+    const rd = (v, n) => typeof v === 'number' ? +v.toFixed(n) : v;
+    const per = (o, n) => { const r = {}; Object.entries(o || {}).forEach(([k, v]) => { r[k] = v && typeof v.length === 'number' && typeof v !== 'string' ? Array.from(v, x => rd(x, n)) : v; }); return r; };
+    try {
+      return JSON.parse(JSON.stringify({ freqs: Array.from(a.freqs, f => rd(f, 1)), fr: per(a.fr, 2), ph: per(a.ph, 1), irv: per(a.irv, 4), irMs: a.irMs, decay: a.decay, arrival: a.arrival, ref: a.ref, issues: a.issues || [] }));
+    } catch (e) { return null; }
+  }
   function keepProfiles() {
     if (!loaded) return;
     const j = JSON.stringify(PROF);
