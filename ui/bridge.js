@@ -365,7 +365,10 @@
     e.stopPropagation(); e.preventDefault();
     b.disabled = true;
     invoke('tone_stop'); tone = null; S.tone = false;
-    note('스피커 보정을 준비하고 있어요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.');
+    // exclusive mode lets an app skip the correction, so say so when it is allowed for this output
+    const exclusive = await invoke('exclusive_allowed', { device: dev }).catch(() => null);
+    const exText = exclusive ? ' 독점 모드 앱을 쓰면 Sound FOH 보정이 빠질 수 있어요. 이 설정을 끄면 보정이 적용돼요.' : '';
+    note('스피커 보정을 준비하고 있어요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.' + exText);
     let fresh = false;
     try { fresh = !(await eapoStatus(dev)).enabled; await ensureEapo(dev); } catch (err) { console.warn('eapo', err); }
     EAPO.asked.add(dev); if (devId[S.out]) EAPO.asked.add(devId[S.out]);

@@ -93,6 +93,12 @@ async fn eapo_enable(ctl: State<'_, AudioCtl>, device: String, mode: Option<Stri
     eapo::enable(&device, mode.as_deref().unwrap_or("auto"))
 }
 
+/// True when Windows lets apps take this output in exclusive mode (that skips the correction).
+#[tauri::command]
+async fn exclusive_allowed(device: String) -> Option<bool> {
+    eapo::exclusive_allowed(&device)
+}
+
 /// Replaces Sound FOH's correction (soundfoh.txt). An empty text means no correction.
 #[tauri::command]
 async fn eapo_write(text: String) -> Result<(), String> {
@@ -240,6 +246,7 @@ pub fn run() {
             eapo_status,
             eapo_enable,
             eapo_write,
+            exclusive_allowed,
             profiles_load,
             profiles_save,
             eq_load,
