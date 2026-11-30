@@ -606,8 +606,47 @@
     eqLoaded = true; eqSaved = eqJson();
     if (key() === 'menu') render();
   }
+  // ---------- setup choices: kept so the app can open on the main menu next time ----------
+  // devices are kept by name: their place in the Windows list can change between starts
+  let setupSaved = null, setupLoaded = false;
+  const SETUP_KEYS = ['type', 'model', 'modelBrand', 'modelOther', 'noModel', 'ch', 'outLvl', 'setLvl', 'gain'];
+  const nameOf = (list, id) => (list.find(d => d.id === id) || {}).name || null;
+  function setupJson() {
+    const o = {}; SETUP_KEYS.forEach(k => { o[k] = S[k]; });
+    o.outName = nameOf(OUTPUTS, S.out); o.inpName = nameOf(INPUTS, S.inp);
+    return JSON.stringify(o);
+  }
+  function keepSetup() {
+    if (!setupLoaded || !S.out || !S.inp) return;     // only a finished pick of both devices is worth keeping
+    const j = setupJson();
+    if (j !== setupSaved) { setupSaved = j; invoke('setup_save', { json: j }).catch(e => console.warn('setup', e)); }
+  }
+  async function loadSetup() {
+    let o = null;
+    try { o = JSON.parse(await invoke('setup_load')); } catch (e) { console.warn('setup', e); }
+    return o && typeof o === 'object' ? o : null;
+  }
+  // puts the saved choices back (only when the app opens on the main menu)
+  function applySetup(o) {
+    SETUP_KEYS.forEach(k => { if (o[k] !== undefined) S[k] = o[k]; });
+    const out = OUTPUTS.find(d => d.name === o.outName), inp = INPUTS.find(d => d.name === o.inpName);
+    S.out = out ? out.id : null;
+    S.inp = inp ? inp.id : null;
+    if (!inp) S.ch = null;
+    else if (S.ch && !inp.ch.includes(S.ch)) S.ch = inp.ch[0];
+    setupSaved = setupJson();
+  }
+  // "새로 측정해서 만들기" with a saved device that is not plugged in now: pick the devices first
+  window.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('[data-act="newprof"]');
+    if (!b || (devId[S.out] && devId[S.inp])) return;
+    e.stopPropagation(); e.preventDefault();
+    S.newProf = true; stopLoop(); resetRun(); S.openIssue = null; S.checks = [false, false, false, false];
+    go(STEPS.indexOf(devId[S.out] ? 'input' : 'output'));
+  }, true);
+
   // dragging a point changes the EQ without a full redraw, so check a few times a second
-  setInterval(() => { keepEq(); keepSound(); }, 40);
+  setInterval(() => { keepEq(); keepSound(); keepSetup(); }, 40);
 
   async function loadProfiles() {
     try {
@@ -630,9 +669,20 @@
     if (m) m.lastElementChild.remove();
   };
 
-  loadDevices();
-  loadProfiles();
-  loadEq();
-  // still waiting for a restart from before (the mark is cleared once the PC has restarted)
-  invoke('restart_pending').then(p => { if (p) restartLock(); }).catch(() => {});
+  // ---------- start: straight to the main menu once a profile exists ----------
+  async function boot() {
+    await loadDevices();
+    await Promise.all([loadProfiles(), loadEq()]);
+    const setup = await loadSetup();
+    setupLoaded = true;
+    if (curProf() && setup && key() === 'start') {
+      applySetup(setup);
+      $('#app').classList.remove('splashing'); $('#splash').classList.add('out');
+      S.reached = STEPS.indexOf('menu');
+      go(STEPS.indexOf('menu'));
+    }
+    // still waiting for a restart from before (the mark is cleared once the PC has restarted)
+    invoke('restart_pending').then(p => { if (p) restartLock(); }).catch(() => {});
+  }
+  boot();
 })();

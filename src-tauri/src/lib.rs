@@ -119,20 +119,40 @@ async fn profiles_save(app: tauri::AppHandle, json: String) -> Result<(), String
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
 }
 
-// ---------- music EQ and my presets (one JSON file in the app's data folder) ----------
+// ---------- music EQ, my presets and the setup choices (small JSON files in the app's data folder) ----------
+fn read_json(app: &tauri::AppHandle, file: &str) -> Result<String, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(std::fs::read_to_string(dir.join(file)).unwrap_or_else(|_| "null".into()))
+}
+
+fn write_json(app: &tauri::AppHandle, file: &str, json: String) -> Result<(), String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let p = dir.join(file);
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn eq_load(app: tauri::AppHandle) -> Result<String, String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    Ok(std::fs::read_to_string(dir.join("eq.json")).unwrap_or_else(|_| "null".into()))
+    read_json(&app, "eq.json")
 }
 
 #[tauri::command]
 async fn eq_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let (p, tmp) = (dir.join("eq.json"), dir.join("eq.tmp"));
-    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+    write_json(&app, "eq.json", json)
+}
+
+/// Mic type and model, output and input device names, input channel and output level.
+#[tauri::command]
+async fn setup_load(app: tauri::AppHandle) -> Result<String, String> {
+    read_json(&app, "setup.json")
+}
+
+#[tauri::command]
+async fn setup_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
+    write_json(&app, "setup.json", json)
 }
 
 // ---------- restart after Equalizer APO is switched on ----------
@@ -211,6 +231,8 @@ pub fn run() {
             profiles_save,
             eq_load,
             eq_save,
+            setup_load,
+            setup_save,
             restart_mark,
             restart_pending,
             system_restart
