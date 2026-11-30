@@ -155,6 +155,19 @@ async fn setup_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
     write_json(&app, "setup.json", json)
 }
 
+// ---------- screen files downloaded after the install (ui/index.html reads them) ----------
+/// Returns one file from the app's data folder, ui/. None when there is no such file. Only plain names
+/// (letters, digits, . - _ and /) are allowed, so nothing outside that folder can be read.
+#[tauri::command]
+async fn ui_overlay_read(app: tauri::AppHandle, name: String) -> Result<Option<String>, String> {
+    let plain = |p: &str| !p.is_empty() && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if name.is_empty() || name.len() > 200 || !name.split('/').all(plain) {
+        return Err("bad name".into());
+    }
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("ui");
+    Ok(std::fs::read_to_string(dir.join(&name)).ok())
+}
+
 // ---------- restart after Equalizer APO is switched on ----------
 // The correction only takes effect after a PC restart. The mark holds the time it was set; the mark is
 // cleared once Windows reports a start after that time.
@@ -231,6 +244,7 @@ pub fn run() {
             profiles_save,
             eq_load,
             eq_save,
+            ui_overlay_read,
             setup_load,
             setup_save,
             restart_mark,
