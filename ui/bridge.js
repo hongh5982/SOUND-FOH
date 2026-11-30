@@ -405,6 +405,19 @@
     p.textContent = msg;
   }
 
+  // ---------- developer mode: the saved measurement stands in for a live take ----------
+  let DEV_USED = false;
+  window.devSkip = () => {
+    const m = window.DEV && DEV.meas; if (!m || !DEV.on()) return false;
+    stopLoop(); resetRun();
+    ANA = JSON.parse(JSON.stringify(m));
+    ISSUES.length = 0; ANA.issues.forEach(it => ISSUES.push(it));
+    S.openIssue = null; S.dIssue = null; anaText();
+    DEV_USED = true;
+    return true;
+  };
+  window.devOff = () => { DEV_USED = false; };
+
   // ---------- check measurements during tuning ----------
   const CHECK = { on: false };
   const tuneAlive = () => key() === 'tune' && TUNE.sub === 'run';
@@ -456,6 +469,18 @@
     let plan = null, last = base;
     const check = async () => {
       phase(2);
+      if (DEV_USED) {
+        // developer mode: no new take. The check is the saved measurement with this correction added on.
+        await wait(900);
+        if (!live()) return null;
+        const fr = {};
+        ['L', 'R'].forEach(c => {
+          if (!base.fr[c]) return;
+          if (plan.ch[c]) { const s = TUNER.sumDb(plan.ch[c].filters, base.freqs); fr[c] = base.fr[c].map((v, i) => v + s[i] + plan.ch[c].gain); }
+          else fr[c] = base.fr[c].slice();
+        });
+        return { freqs: base.freqs, fr, ph: base.ph, irv: base.irv, irMs: base.irMs, decay: base.decay, arrival: base.arrival, issues: base.issues, ref: base.ref };
+      }
       const t = await recordCheck(id);
       if (!t || !live()) return null;
       const takes = {};
