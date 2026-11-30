@@ -263,7 +263,8 @@
 
   function analyse(rec, offset) {
     const L = TAKE.layout, t = readTake(rec, offset, L, RUN.res.noise.db), fs = t.fs, freqs = t.freqs;
-    const out = { when: new Date().toISOString(), outRate: L.out_rate, inRate: L.in_rate, level: S.outLvl, offset, runs: {} };
+    // timing: how long after the recording started the speaker sound started (ms), kept with the saved run
+    const out = { when: new Date().toISOString(), outRate: L.out_rate, inRate: L.in_rate, level: S.outLvl, offset, startMs: +(offset / L.in_rate * 1000).toFixed(1), runs: {} };
     if (t.noiseDb != null) {
       RUN.res.noise.db = t.noiseDb; RUN.res.noise.state = 'done';
       out.noiseDb = +t.noiseDb.toFixed(1);
