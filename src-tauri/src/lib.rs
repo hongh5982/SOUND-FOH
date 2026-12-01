@@ -93,6 +93,12 @@ async fn eapo_enable(ctl: State<'_, AudioCtl>, device: String, mode: Option<Stri
     eapo::enable(&device, mode.as_deref().unwrap_or("auto"))
 }
 
+/// True when Windows lets apps take this output in exclusive mode (that skips the correction).
+#[tauri::command]
+async fn exclusive_allowed(device: String) -> Option<bool> {
+    eapo::exclusive_allowed(&device)
+}
+
 /// Replaces Sound FOH's correction (soundfoh.txt). An empty text means no correction.
 #[tauri::command]
 async fn eapo_write(text: String) -> Result<(), String> {
@@ -153,6 +159,19 @@ async fn setup_load(app: tauri::AppHandle) -> Result<String, String> {
 #[tauri::command]
 async fn setup_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
     write_json(&app, "setup.json", json)
+}
+
+// ---------- screen files downloaded after the install (ui/index.html reads them) ----------
+/// Returns one file from the app's data folder, ui/. None when there is no such file. Only plain names
+/// (letters, digits, . - _ and /) are allowed, so nothing outside that folder can be read.
+#[tauri::command]
+async fn ui_overlay_read(app: tauri::AppHandle, name: String) -> Result<Option<String>, String> {
+    let plain = |p: &str| !p.is_empty() && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if name.is_empty() || name.len() > 200 || !name.split('/').all(plain) {
+        return Err("bad name".into());
+    }
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("ui");
+    Ok(std::fs::read_to_string(dir.join(&name)).ok())
 }
 
 // ---------- restart after Equalizer APO is switched on ----------
@@ -227,10 +246,12 @@ pub fn run() {
             eapo_status,
             eapo_enable,
             eapo_write,
+            exclusive_allowed,
             profiles_load,
             profiles_save,
             eq_load,
             eq_save,
+            ui_overlay_read,
             setup_load,
             setup_save,
             restart_mark,

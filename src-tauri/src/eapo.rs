@@ -87,6 +87,10 @@ pub fn enable(_device: &str, _mode: &str) -> Result<Status, String> {
     Err("Windows에서만 쓸 수 있어요".into())
 }
 #[cfg(not(windows))]
+pub fn exclusive_allowed(_device: &str) -> Option<bool> {
+    None
+}
+#[cfg(not(windows))]
 pub fn write_correction(_text: &str) -> Result<(), String> {
     Err("Windows에서만 쓸 수 있어요".into())
 }
@@ -172,6 +176,16 @@ mod win {
             }
         }
         best.map(|(g, _)| g)
+    }
+
+    /// "Allow applications to take exclusive control" for the output. True means an app can take the
+    /// device in exclusive mode, which skips Equalizer APO. None when the endpoint or value is not found.
+    pub fn exclusive_allowed(device: &str) -> Option<bool> {
+        const P_EXCLUSIVE: &str = "{b3f8fa53-0004-438e-9003-51a46e139bfc},3";
+        let guid = find_endpoint(device)?;
+        let props = read(&format!(r"{RENDER}\{guid}\Properties"))?;
+        let v: u32 = props.get_value(P_EXCLUSIVE).ok()?;
+        Some(v != 0)
     }
 
     fn fx_values(guid: &str) -> Option<Vec<String>> {

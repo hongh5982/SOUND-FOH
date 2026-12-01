@@ -263,7 +263,8 @@
 
   function analyse(rec, offset) {
     const L = TAKE.layout, t = readTake(rec, offset, L, RUN.res.noise.db), fs = t.fs, freqs = t.freqs;
-    const out = { when: new Date().toISOString(), outRate: L.out_rate, inRate: L.in_rate, level: S.outLvl, offset, runs: {} };
+    // timing: how long after the recording started the speaker sound started (ms), kept with the saved run
+    const out = { when: new Date().toISOString(), outRate: L.out_rate, inRate: L.in_rate, level: S.outLvl, offset, startMs: +(offset / L.in_rate * 1000).toFixed(1), runs: {} };
     if (t.noiseDb != null) {
       RUN.res.noise.db = t.noiseDb; RUN.res.noise.state = 'done';
       out.noiseDb = +t.noiseDb.toFixed(1);
@@ -364,7 +365,10 @@
     e.stopPropagation(); e.preventDefault();
     b.disabled = true;
     invoke('tone_stop'); tone = null; S.tone = false;
-    note('스피커 보정을 준비하고 있어요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.');
+    // exclusive mode lets an app skip the correction, so say so when it is allowed for this output
+    const exclusive = await invoke('exclusive_allowed', { device: dev }).catch(() => null);
+    const exText = exclusive ? ' 독점 모드 앱을 쓰면 Sound FOH 보정이 빠질 수 있어요. 이 설정을 끄면 보정이 적용돼요.' : '';
+    note('스피커 보정을 준비하고 있어요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.' + exText);
     let fresh = false;
     try { fresh = !(await eapoStatus(dev)).enabled; await ensureEapo(dev); } catch (err) { console.warn('eapo', err); }
     EAPO.asked.add(dev); if (devId[S.out]) EAPO.asked.add(devId[S.out]);
