@@ -176,7 +176,8 @@ const TUNER = (() => {
     const freqs = ana.freqs, dips = dipsOf(ana), plan = { ch: {}, preamp: 0 };
     ['L', 'R'].forEach(c => {
       if (!ana.fr[c]) return;
-      const err = errOf(freqs, ana.fr[c]), lo = lowEnd(freqs, ana.fr[c]);
+      // below the mic's own limit (ana.lowHz, e.g. a phone) nothing is corrected
+      const err = errOf(freqs, ana.fr[c]), lo = Math.max(lowEnd(freqs, ana.fr[c]), ana.lowHz || 30);
       let filters = addCuts(freqs, err, [], lo, LIM.fHi, LIM.maxFilters);
       filters = settle(freqs, err, filters);
       const lift = addLift(freqs, err, filters, lo, dips);

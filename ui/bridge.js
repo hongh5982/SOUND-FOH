@@ -81,7 +81,18 @@
 
   // the screen re-renders often; check the audio after each render
   const baseRender = render;
-  render = function () { baseRender.apply(this, arguments); sync(); };
+  render = function () { baseRender.apply(this, arguments); sync(); phoneLowNote(); };
+  // result screen: say why the lowest bass isn't judged with a phone
+  function phoneLowNote() {
+    if (key() !== 'result' || !phoneMic() || !ANA || !(ANA.lowHz > 30)) return;
+    const body = document.querySelector('#main .body') || document.querySelector('#main');
+    if (!body || body.querySelector('.phone-low')) return;
+    const p = document.createElement('p');
+    p.className = 'phone-low';
+    p.style.cssText = 'color:#8a8a8a;font-size:14px;line-height:1.5;margin:12px 0 0';
+    p.textContent = `휴대폰 마이크는 ${ANA.lowHz} Hz 아래의 아주 낮은 저음을 정확히 듣지 못해서, 그 아래는 문제 찾기와 튜닝에서 뺐어요.`;
+    body.appendChild(p);
+  }
 
   // ---------- meters ----------
   function meterLoop(id, label) {
@@ -117,6 +128,9 @@
 
   // ---------- phone as the mic: link by QR code, then record on the phone ----------
   const PH = { link: null, err: '', connected: false, state: '', perr: '', seen: 0, busy: false, starting: null };
+  // a phone's mic hears little below about 60 Hz, so that range is left out of the problems and the tuning
+  const PHONE_LOW_HZ = 60;
+  const micOpts = () => (phoneMic() ? { lowHz: PHONE_LOW_HZ } : {});
   const PHONE_GONE = '휴대폰과 연결이 끊겼어요. 휴대폰의 Sound FOH 화면이 켜져 있는지, PC와 같은 Wi‑Fi인지 확인해 주세요.';
   // opens the phone page on the PC (once) and gets the address for the QR code
   function phoneOpen(fresh) {
@@ -412,7 +426,7 @@
   // ---------- results: problems and graphs from the real takes ----------
   const TAKES = {};
   function showAnalysis(fs) {
-    ANA = ANALYSIS.run(TAKES, fs);
+    ANA = ANALYSIS.run(TAKES, fs, micOpts());
     ISSUES.length = 0;
     ANA.issues.forEach(it => ISSUES.push(it));
     S.openIssue = null; S.dIssue = null;
@@ -624,7 +638,7 @@
       if (!t || !live()) return null;
       const takes = {};
       Object.entries(t.runs).forEach(([ph, x]) => { takes[ph] = { ir: x.ir, peak: x.peak, arrivalMs: x.delayMs }; });
-      return ANALYSIS.run(takes, t.fs);
+      return ANALYSIS.run(takes, t.fs, micOpts());
     };
     // The correction didn't change the sound: the driver needs Equalizer APO attached another way.
     // Try the other ways; then a PC restart; after that, say the device can't be used.
