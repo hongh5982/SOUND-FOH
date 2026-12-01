@@ -159,7 +159,7 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .list button:hover { background: var(--surface-2); }
 .list .kind { font-size: 18px; font-weight: 800; padding: 14px 12px 2px; }
 .list .bname { font-size: 13px; color: var(--sub); padding: 8px 12px 2px; }
-.list .tag { display: inline-block; margin-left: 8px; font-size: 11px; font-weight: 700; color: #000; background: #fff; border-radius: 6px; padding: 2px 6px; vertical-align: 2px; }
+.list .tag { display: inline-block; margin-left: 8px; font-size: 12px; font-weight: 800; color: #000; background: #fff; border-radius: 6px; padding: 3px 8px; vertical-align: 2px; }
 .list button[aria-selected="true"] { background: var(--surface-2); font-weight: 700; }
 .brandname { color: var(--sub); font-size: 14px; font-weight: 400; margin-left: 8px; }
 .empty { padding: 14px 12px; color: var(--sub); font-size: 15px; }
@@ -938,7 +938,7 @@ const VIEWS = {
     return `
       <h1>${phone ? '휴대폰' : '마이크'} 모델을<br>골라 주세요</h1>
       <div class="body">
-        <input class="search" id="q" placeholder="검색" value="${esc(S.query)}" autocomplete="off" aria-label="모델 검색">
+        <input class="search" id="q" placeholder="${phone ? '휴대폰 이름 검색' : '브랜드나 모델 이름으로 검색 (예: umik, shure)'}" value="${esc(S.query)}" autocomplete="off" aria-label="모델 검색">
         <div class="list" role="listbox" aria-label="모델 목록">${body}${other}</div>
         ${!phone && S.type === 'other' ? '<p class="hint">목록에 없는 마이크는 보정 없이 측정해요.</p>' : ''}
       </div>
