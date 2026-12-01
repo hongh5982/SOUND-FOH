@@ -839,7 +839,7 @@ const VIEWS = {
         <li>마이크를 지정된 위치에 고정하고 움직이지 마세요.</li>
       </ol>
     </div>
-    <div class="actions"><button class="btn primary" data-act="start">측정 시작하기</button></div>`,
+    <div class="actions"><button class="btn primary" data-act="start">측정 시작하기</button>${DEV.on() ? '<button class="btn" data-act="devskip">개발자: 측정 건너뛰기</button>' : ''}</div>`,
 
   run: () => {
     const ph = RUN.queue[RUN.qi], sub = RUN.sub;
@@ -1332,7 +1332,8 @@ document.addEventListener('click', (e) => {
   if (d.act === 'link') { S.linking = true; render(); return setTimeout(() => { if (!S.linking) return; S.linking = false; S.phoneLinked = true; render(); startInMeter(); }, 1400); }
   if (d.act === 'unlink') { S.phoneLinked = false; S.linking = false; stopLoop(); return render(); }
   if (d.act === 'lvl') { S.lvlOn = !S.lvlOn; render(); return S.lvlOn ? startLvMeter() : stopLoop(); }
-  if (d.act === 'start' || d.act === 'again') { S.outLvl = Math.min(S.outLvl, S.setLvl || S.outLvl); return startRun(ORDER.slice(), false); }
+  if (d.act === 'devskip') { if (!window.devSkip || !window.devSkip()) return; return go(STEPS.indexOf('result')); }
+  if (d.act === 'start' || d.act === 'again') { window.devOff && window.devOff(); S.outLvl = Math.min(S.outLvl, S.setLvl || S.outLvl); return startRun(ORDER.slice(), false); }
   if (d.act === 'stop') { RUN.sub = 'stopped'; RUN.res[RUN.queue[RUN.qi]].state = 'wait'; stopLoop(); return render(); }
   if (d.act === 'resume') return beginPhase();
   if (d.act === 'redo') return startRun(['noise', ...evaluate().problems], true);
@@ -1461,6 +1462,7 @@ document.addEventListener('change', (e) => {
 
 <script src="vendor/three.min.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
+<script src="dev-meas.js"></script>
 <script>
 (function () {
   const host = document.getElementById('stage');

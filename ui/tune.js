@@ -5,7 +5,11 @@
 const TUNER = (() => {
   const LIM = {
     cutMax: 12,         // deepest cut, dB
-    cutMaxHigh: 6,      // deepest cut above 5 kHz (the treble moves a lot with the mic position)
+    hiFrom: 2000,       // above this the response changes a lot with the mic position, and EQ can't fix
+                        // how the speaker spreads its sound (Toole 2003); measured gain here was nil
+    cutMaxHigh: 3,      // deepest cut above hiFrom
+    startDbHigh: 3,     // a bulge above hiFrom smaller than this is left alone
+    dipDb: 3,           // a cut may not dig more than this below the level next to it
     boostMax: 3,        // highest lift, dB
     maxFilters: 6,      // per speaker
     startDb: 1.5,       // a bulge smaller than this is left alone
@@ -41,6 +45,72 @@ const TUNER = (() => {
   // the problem dips (room cancellations) from the analysis: never lift these
   const dipsOf = (ana) => (ana.issues || []).filter(it => it.kind === 'phys' && it.f).map(it => it.f);
 
+  const cutLimit = (f) => f > LIM.hiFrom ? LIM.cutMaxHigh : LIM.cutMax;
+  const qMax = (f) => f > LIM.hiFrom ? 3 : 6;
+
+  // A cut that is wider than its bulge digs a new dip next to it. Finds such a cut: where the corrected
+  // response (res, with the filters on) is more than dipDb below the level, and one cut's skirt is a big
+  // part of why. Returns [filter, how much too deep] for the worst one, or null.
+  function digger(freqs, res, filters, lo) {
+    const rs = smooth(freqs, res, 1 / 12);
+    let worst = null;
+    filters.forEach(fl => {
+      if (fl.kind === 'lift') return;
+      freqs.forEach((f, i) => {
+        if (f < lo || f > LIM.fHi) return;
+        const o = oct(f, fl.f);
+        if (o < 1 / 12 || o > 1) return;                       // the skirt, not the middle of the cut
+        const skirt = filterDb(fl, f), over = -LIM.dipDb - rs[i];
+        if (over <= 0 || skirt > -1.5) return;
+        const blame = Math.min(over, -skirt);
+        if (!worst || blame > worst[1]) worst = [fl, blame];
+      });
+    });
+    return worst;
+  }
+  // Final shaping of the cuts against res (the response with the filters on): small steps in frequency,
+  // depth and width while they make the curve flatter. A dip deeper than dipDb counts four times as much,
+  // so a cut that is too wide for its bulge gets narrower, moves off the dip, or gets shallower.
+  function polish(freqs, res, filters, lo) {
+    // judged over the whole range the tuner works on; only the cuts at or below hiFrom are moved
+    const ix = freqs.map((f, i) => f >= lo && f <= LIM.fHi ? i : -1).filter(i => i >= 0), fx = ix.map(i => freqs[i]);
+    const cuts = filters.filter(fl => fl.kind !== 'lift' && fl.f <= LIM.hiFrom);
+    if (!cuts.length) return filters;
+    const start = cuts.map(fl => ({ ...fl })), base = sumDb(cuts, fx), r0 = ix.map((i, k) => res[i] - base[k]);
+    const per = (fx.length - 1) / Math.log2(fx[fx.length - 1] / fx[0]), h = Math.max(1, Math.round(per / 12));
+    const cost = () => {
+      const s = sumDb(cuts, fx), r = r0.map((v, k) => v + s[k]);
+      let j = 0;
+      for (let k = 0; k < r.length; k++) {
+        const v = mean(r.slice(Math.max(0, k - h), k + h + 1));          // about 1/6 octave wide
+        j += v * v + (v < -LIM.dipDb ? 4 * (v + LIM.dipDb) ** 2 : 0);
+      }
+      return j;
+    };
+    let best = cost();
+    for (let pass = 0; pass < 40; pass++) {
+      let moved = false;
+      cuts.forEach((fl, n) => {
+        const o = start[n], tries = [
+          ['f', fl.f * Math.pow(2, 1 / 24)], ['f', fl.f / Math.pow(2, 1 / 24)],
+          ['g', fl.g - 0.5], ['g', fl.g + 0.5], ['q', fl.q * 1.15], ['q', fl.q / 1.15]];
+        tries.forEach(([k, v]) => {
+          if (k === 'f' && (oct(v, o.f) > 0.5 || v < lo || v > LIM.fHi)) return;
+          if (k === 'g' && (v > 0 || v < -cutLimit(fl.f))) return;
+          if (k === 'q' && (v < 0.7 || v > qMax(fl.f))) return;
+          const keep = fl[k]; fl[k] = v;
+          const c = cost();
+          if (c < best - 1e-6) { best = c; moved = true; } else fl[k] = keep;
+        });
+      });
+      if (!moved) break;
+    }
+    // keep res in step with the new filters, for the caller
+    const now = sumDb(cuts, freqs), was = sumDb(start, freqs);
+    for (let i = 0; i < res.length; i++) res[i] += now[i] - was[i];
+    return filters.filter(fl => Math.abs(fl.g) >= 0.3);
+  }
+
   // adds cuts on the biggest bulges of err (+ the filters already there) until nothing big is left
   function addCuts(freqs, err, filters, lo, hi, slots) {
     const added = [];
@@ -50,12 +120,16 @@ const TUNER = (() => {
       for (let i = 0; i < freqs.length; i++) if (freqs[i] >= lo && freqs[i] <= hi && (bi < 0 || tot[i] > tot[bi])) bi = i;
       if (bi < 0 || tot[bi] < LIM.startDb) break;
       const f0 = freqs[bi], v = tot[bi];
+      if (f0 > LIM.hiFrom && v < LIM.startDbHigh) {        // small treble bulge: leave it, look below it
+        const below = addCuts(freqs, err, [...filters, ...added], lo, Math.min(hi, LIM.hiFrom), slots - added.length);
+        added.push(...below); break;
+      }
       let a = bi, b = bi;
       while (a > 0 && tot[a - 1] > v / 2) a--;
       while (b < freqs.length - 1 && tot[b + 1] > v / 2) b++;
       const bw = clamp(Math.log2(freqs[b] / freqs[a]), 1 / 8, 2), r = Math.pow(2, bw);
       const q = clamp(Math.sqrt(r) / (r - 1), 0.7, f0 > 2000 ? 3 : 6);
-      const deep = f0 > 5000 ? LIM.cutMaxHigh : LIM.cutMax;
+      const deep = cutLimit(f0);
       const near = [...filters, ...added].find(fl => fl.g <= 0 && oct(fl.f, f0) < 1 / 6);
       if (near) {
         if (near.g <= -deep + 0.05) break;                 // already as deep as allowed
@@ -68,7 +142,7 @@ const TUNER = (() => {
   function settle(freqs, err, filters, passes = 3) {
     for (let p = 0; p < passes; p++) filters.forEach(fl => {
       const tot = sumDb(filters, [fl.f])[0] + interp(freqs, err, fl.f);
-      fl.g = fl.kind === 'lift' ? clamp(fl.g - 0.7 * tot, 0, LIM.boostMax) : clamp(fl.g - 0.7 * tot, -(fl.f > 5000 ? LIM.cutMaxHigh : LIM.cutMax), 0);
+      fl.g = fl.kind === 'lift' ? clamp(fl.g - 0.7 * tot, 0, LIM.boostMax) : clamp(fl.g - 0.7 * tot, -cutLimit(fl.f), 0);
     });
     return filters.filter(fl => Math.abs(fl.g) >= 0.3);
   }
@@ -107,6 +181,8 @@ const TUNER = (() => {
       filters = settle(freqs, err, filters);
       const lift = addLift(freqs, err, filters, lo, dips);
       if (lift) { filters.push(lift); filters = settle(freqs, err, filters); }
+      const res = sumDb(filters, freqs).map((v, i) => err[i] + v);
+      filters = polish(freqs, res, filters, lo);
       plan.ch[c] = { filters, gain: 0, delay: 0, lo };
     });
     match(plan, ana);
@@ -123,7 +199,7 @@ const TUNER = (() => {
       // each filter moves by most of what is left at its frequency
       ch.filters.forEach(fl => {
         const r = interp(freqs, rs, fl.f);
-        fl.g = fl.kind === 'lift' ? clamp(fl.g - 0.8 * r, 0, LIM.boostMax) : clamp(fl.g - 0.8 * r, -(fl.f > 5000 ? LIM.cutMaxHigh : LIM.cutMax), 0);
+        fl.g = fl.kind === 'lift' ? clamp(fl.g - 0.8 * r, 0, LIM.boostMax) : clamp(fl.g - 0.8 * r, -cutLimit(fl.f), 0);
       });
       ch.filters = ch.filters.filter(fl => Math.abs(fl.g) >= 0.3);
       // bulges that are still there get a filter of their own, while there is room
@@ -132,6 +208,10 @@ const TUNER = (() => {
         const extra = addCuts(freqs, res, [], ch.lo, LIM.fHi, free).filter(n => ch.filters.every(fl => oct(fl.f, n.f) >= 1 / 6));
         ch.filters.push(...settle(freqs, res, extra));
       }
+      // what the next check should show: the measured response moved by every change made just now
+      const delta = sumDb(ch.filters, freqs).map((v, i) => v - sumDb(prev.ch[c].filters, [freqs[i]])[0]);
+      const next = res.map((v, i) => v + delta[i]);
+      ch.filters = polish(freqs, next, ch.filters, ch.lo);
       void dips;
     });
     match(plan, ana);
@@ -170,8 +250,10 @@ const TUNER = (() => {
     for (const c of ['L', 'R']) {
       if (!ana.fr[c]) continue;
       const res = errOf(freqs, ana.fr[c]), lo = plan && plan.ch[c] ? plan.ch[c].lo : 30;
-      const worst = Math.max(...res.filter((_, i) => freqs[i] >= lo && freqs[i] <= LIM.fHi));
+      // above hiFrom the tuner only trims a little, so the stop rule looks below it
+      const worst = Math.max(...res.filter((_, i) => freqs[i] >= lo && freqs[i] <= LIM.hiFrom));
       if (worst > LIM.doneDb) return false;
+      if (plan && plan.ch[c] && digger(freqs, res, plan.ch[c].filters, lo)) return false;
     }
     if (ana.fr.L && ana.fr.R && Math.abs(level(freqs, ana.fr.L) - level(freqs, ana.fr.R)) > LIM.balanceDb) return false;
     const a = ana.arrival || {};
