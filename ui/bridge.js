@@ -394,7 +394,7 @@
 
   // the shake check: how far two responses of the same speaker differ, in dB, 200 Hz to 5 kHz.
   // A steady level change is left out (it is not a movement), so only the shape of the difference counts.
-  const SHAKE_DB = 3;   // starting value; tune on a real PC
+  const SHAKE_DB = 1.5; // starting value; tune on a real PC (still hold ~0.2 dB, moved ~2.5 dB)
   function shakeDiff(a, b, freqs) {
     const d = [];
     freqs.forEach((f, i) => { if (f >= 200 && f <= 5000 && isFinite(a[i]) && isFinite(b[i])) d.push(a[i] - b[i]); });
