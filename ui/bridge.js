@@ -257,8 +257,10 @@
   }
 
   const baseStartRun = startRun;
+  // step 1 of the shake check: a full run measures every speaker twice (the second result replaces the first)
+  const passesOf = (list) => [...list, ...list.filter(k => k !== 'noise')];
   startRun = function (list, retry) {
-    if (retry) RUN.round++; else { resetRun(); Object.keys(TAKES).forEach(k => delete TAKES[k]); }
+    if (retry) RUN.round++; else { resetRun(); Object.keys(TAKES).forEach(k => delete TAKES[k]); list = passesOf(list); }
     RUN.queue = list; RUN.qi = 0; RUN.accepted = false;
     list.forEach(k => Object.assign(RUN.res[k], { state: 'wait', peak: -99, clip: false, event: false, db: null, snr: null, fr: null }));
     S.step = STEPS.indexOf('run'); S.reached = Math.max(S.reached, S.step);
@@ -297,14 +299,16 @@
 
     // where in the program are we?
     const pos = TAKE.played, seg = shownSeg(L, pos);
-    const qi = seg.kind === 'lead' ? 0 : Math.max(0, RUN.queue.indexOf(seg.phase));
+    const qi = seg.kind === 'lead' ? 0 : passIndex(L, seg);
     const sub = seg.kind === 'noise' ? 'noise' : seg.kind === 'sweep' ? 'sweep' : 'gap';
     const prog = Math.min(1, Math.max(0, (pos - seg.start) / seg.len));
     const changed = qi !== RUN.qi || sub !== RUN.sub;
     RUN.qi = qi; RUN.sub = sub; RUN.prog = sub === 'gap' ? 0 : prog;
-    RUN.queue.forEach((k, i) => {
-      const r = RUN.res[k];
-      r.state = i < qi || (i === qi && seg.kind === 'tail') ? 'done' : i === qi && sub !== 'gap' ? 'run' : 'wait';
+    // a speaker can be in the queue twice: its row is 'done' once an earlier pass has finished
+    const curKey = RUN.queue[qi];
+    const doneKeys = new Set(RUN.queue.slice(0, qi).concat(seg.kind === 'tail' ? [curKey] : []));
+    [...new Set(RUN.queue)].forEach(k => {
+      RUN.res[k].state = k === curKey && seg.kind !== 'tail' && sub !== 'gap' ? 'run' : doneKeys.has(k) ? 'done' : 'wait';
     });
     if (sub === 'sweep') RUN.f = 20 * Math.pow(1000, prog);
     if (changed) return render();
@@ -324,6 +328,19 @@
       : sub === 'sweep' ? (db < -45 || db < floor + 10 ? '소리가 작아요' : '잘 들어와요') : '쉬는 중';
     setLvl('lvl', db, db >= -1 ? 'clip' : sub === 'noise' && db > -45 ? 'high' : '', txt);
   };
+
+  // which queue entry a segment belongs to: the n-th pass of its speaker
+  // (sweep and tail belong to the sweep they follow; sync and gap belong to the sweep that comes next)
+  function passIndex(L, seg) {
+    const occ = [];
+    RUN.queue.forEach((k, i) => { if (k === seg.phase) occ.push(i); });
+    if (!occ.length) return 0;
+    const sw = L.segs.filter(s => s.kind === 'sweep' && s.phase === seg.phase);
+    let n;
+    if (seg.kind === 'sweep' || seg.kind === 'tail') { n = 0; sw.forEach((s, j) => { if (s.start <= seg.start) n = j; }); }
+    else { n = sw.findIndex(s => s.start >= seg.start); if (n < 0) n = Math.max(0, sw.length - 1); }
+    return occ[Math.min(n, occ.length - 1)];
+  }
 
   // a phone take's sync chirps: the first counts as the start (lead), the last as the end (last tail);
   // the one before a sweep is the pause before that sweep
