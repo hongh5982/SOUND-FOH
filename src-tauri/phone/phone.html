@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Sound FOH 마이크</title>
+<style>
+  :root { --bg: #000; --fg: #fff; --sub: #9a9a9a; --line: #262626; --card: #111; --ok: #3ddc84; --bad: #ff5a52; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+  body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; padding: max(20px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); }
+  .logo { font-family: Georgia, "Times New Roman", serif; font-size: 22px; letter-spacing: .5px; margin: 4px 0 36px; }
+  h1 { font-size: 26px; line-height: 1.35; margin: 0 0 12px; font-weight: 700; word-break: keep-all; }
+  p { color: var(--sub); font-size: 16px; line-height: 1.6; margin: 0 0 12px; word-break: keep-all; }
+  section { flex: 1; display: flex; flex-direction: column; }
+  .grow { flex: 1; min-height: 24px; }
+  .btn { display: block; width: 100%; border: 0; border-radius: 14px; padding: 18px; font-size: 17px; font-weight: 700; background: var(--fg); color: var(--bg); font-family: inherit; }
+  .btn:disabled { opacity: .4; }
+  .meter { margin: 28px 0 8px; height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--fg); transition: width .08s linear; }
+  .meter.clip i { background: var(--bad); }
+  .row { display: flex; justify-content: space-between; color: var(--sub); font-size: 14px; }
+  .card { background: var(--card); border-radius: 16px; padding: 16px 18px; margin-top: 24px; }
+  .card ol { margin: 0; padding-left: 20px; color: #ddd; font-size: 15px; line-height: 1.7; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--ok); margin-right: 8px; vertical-align: 1px; }
+  .dot.off { background: var(--bad); }
+  .dot.rec { background: var(--bad); animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .status { font-size: 15px; margin: 0 0 20px; color: #ddd; }
+  .warn { color: var(--bad); }
+  .big { font-size: 44px; font-weight: 700; margin: 8px 0 0; font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="logo">S'FOH</div>
+
+<section id="s-nokey" hidden>
+  <h1>PC 화면의 QR 코드를<br>다시 찍어 주세요</h1>
+  <p>연결 정보가 없거나 바뀌었어요. PC의 Sound FOH 화면에 나온 QR 코드를 휴대폰 카메라로 찍으면 다시 연결돼요.</p>
+</section>
+
+<section id="s-start" hidden>
+  <h1>휴대폰을<br>마이크로 쓸게요</h1>
+  <p>아래 버튼을 누른 뒤, 마이크 사용을 물어보면 ‘허용’을 눌러 주세요.</p>
+  <div class="grow"></div>
+  <button class="btn" id="go">마이크 켜기</button>
+</section>
+
+<section id="s-ready" hidden>
+  <div class="status" id="link"><span class="dot"></span>PC와 연결됐어요</div>
+  <h1 id="r-title">측정 준비가 됐어요</h1>
+  <p id="r-text">측정은 PC에서 시작해요. 이 화면을 켜 둔 채로 두세요.</p>
+  <div id="r-big" class="big" hidden></div>
+  <div class="meter" id="meter"><i></i></div>
+  <div class="row"><span>휴대폰 마이크</span><span id="lvl">-</span></div>
+  <div class="card" id="r-guide">
+    <ol>
+      <li>휴대폰을 화면이 위로 오게 눕혀요</li>
+      <li>아래쪽 끝(마이크)이 두 스피커 가운데를 향하게 놓아요</li>
+      <li>측정하는 동안 휴대폰을 건드리지 않아요</li>
+    </ol>
+  </div>
+  <p class="warn" id="r-warn" hidden></p>
+</section>
+
+<section id="s-error" hidden>
+  <h1 id="e-title">마이크를 쓸 수 없어요</h1>
+  <p id="e-text"></p>
+  <div class="grow"></div>
+  <button class="btn" id="retry">다시 해 보기</button>
+</section>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const key = new URLSearchParams(location.search).get('k') || '';
+  const api = (p) => p + (p.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(key);
+  const show = (id) => { ['s-nokey', 's-start', 's-ready', 's-error'].forEach(s => { $(s).hidden = s !== id; }); };
+  const db = (v) => v > 1e-6 ? 20 * Math.log10(v) : -120;
+
+  const st = { state: 'idle', error: '', rate: 0, ack: 0, rec: 0, peak: 0, shown: -120, chunks: [], recN: 0, recT0: 0, online: true, lastOk: Date.now(), sending: 0 };
+  let ctx = null, stream = null, lock = null;
+  const MAX_SECS = 120;
+
+  if (!key) { show('s-nokey'); return; }
+  show('s-start');
+
+  // ---------- microphone ----------
+  function onBlock(x) {
+    let m = 0;
+    for (let i = 0; i < x.length; i++) { const a = Math.abs(x[i]); if (a > m) m = a; }
+    if (m > st.peak) st.peak = m;
+    st.lastBlock = db(m);
+    if (st.state === 'rec') {
+      st.chunks.push(x); st.recN += x.length;
+      if (st.recN > MAX_SECS * st.rate) finishRec(st.rec, true);
+    }
+  }
+
+  async function startMic() {
+    $('go').disabled = true;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC();
+      // the phone's voice processing changes the sound, so it is switched off
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+        video: false,
+      });
+      await ctx.resume();
+      const src = ctx.createMediaStreamSource(stream);
+      const mute = ctx.createGain(); mute.gain.value = 0; mute.connect(ctx.destination);
+      if (ctx.audioWorklet) {
+        await ctx.audioWorklet.addModule('rec-worklet.js');
+        const node = new AudioWorkletNode(ctx, 'sfoh-rec', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+        node.port.onmessage = (e) => onBlock(e.data);
+        src.connect(node); node.connect(mute);
+      } else {
+        const node = ctx.createScriptProcessor(2048, 1, 1);
+        node.onaudioprocess = (e) => onBlock(new Float32Array(e.inputBuffer.getChannelData(0)));
+        src.connect(node); node.connect(mute);
+      }
+      st.rate = ctx.sampleRate;
+      st.state = 'ready';
+      const t = stream.getAudioTracks()[0], s = t && t.getSettings ? t.getSettings() : {};
+      st.agent = navigator.userAgent + ' | ec=' + s.echoCancellation + ' ns=' + s.noiseSuppression + ' agc=' + s.autoGainControl + ' rate=' + ctx.sampleRate;
+      t && t.addEventListener('ended', () => fail('마이크가 꺼졌어요', '다른 앱이 마이크를 쓰고 있지 않은지 확인한 뒤 다시 해 보세요.'));
+      keepAwake();
+      show('s-ready'); draw();
+    } catch (e) {
+      const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+      fail('마이크를 쓸 수 없어요', denied
+        ? '마이크 사용이 허용되지 않았어요. 브라우저 설정에서 이 사이트의 마이크를 허용한 뒤 다시 해 보세요.'
+        : '마이크를 여는 중에 문제가 생겼어요. (' + (e && e.message || e) + ')');
+    }
+  }
+  function fail(title, text) {
+    st.state = 'error'; st.error = title + ': ' + text;
+    $('e-title').textContent = title; $('e-text').textContent = text; show('s-error');
+  }
+  $('go').addEventListener('click', startMic);
+  $('retry').addEventListener('click', () => location.reload());
+
+  // ---------- keep the screen on while the page is open ----------
+  async function keepAwake() {
+    try {
+      if (!('wakeLock' in navigator)) throw new Error('none');
+      lock = await navigator.wakeLock.request('screen');
+      $('r-warn').hidden = true;
+    } catch (e) {
+      $('r-warn').hidden = false;
+      $('r-warn').textContent = '측정이 끝날 때까지 휴대폰 화면이 꺼지지 않게 해 주세요.';
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ctx) { ctx.resume(); keepAwake(); } });
+
+  // ---------- recording ----------
+  function startRec(id) {
+    st.chunks = []; st.recN = 0; st.rec = id; st.recT0 = Date.now(); st.state = 'rec';
+  }
+  function finishRec(id, cut) {
+    if (st.state !== 'rec' || st.rec !== id) return;
+    const all = new Float32Array(st.recN);
+    let o = 0; st.chunks.forEach(c => { all.set(c, o); o += c.length; });
+    st.chunks = []; st.state = 'sending';
+    send(id, all, 0);
+  }
+  function send(id, data, tries) {
+    const x = new XMLHttpRequest();
+    x.open('POST', api('/api/take?id=' + id + '&rate=' + st.rate));
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = (e) => { if (e.lengthComputable) st.sending = e.loaded / e.total; };
+    x.onload = () => { if (x.status === 200) { st.state = 'ready'; st.sending = 0; } else retry(); };
+    x.onerror = retry;
+    function retry() {
+      if (tries < 5) setTimeout(() => send(id, data, tries + 1), 1000);
+      else { st.state = 'ready'; st.error = '녹음 파일을 보내지 못했어요'; }
+    }
+    x.send(data.buffer);
+  }
+  function act(c) {
+    if (!c || c.id <= st.ack) return;
+    st.ack = c.id;
+    if (st.state === 'error' || st.state === 'idle') return;
+    if (c.do === 'rec') startRec(c.id);
+    else if (c.do === 'end') finishRec(c.rec);
+    else if (c.do === 'cancel') { if (st.state === 'rec') { st.state = 'ready'; st.chunks = []; } }
+  }
+
+  // ---------- talking to the PC ----------
+  let busy = false;
+  async function poll() {
+    if (busy) return;
+    busy = true;
+    const peak = st.peak; st.peak = 0;
+    try {
+      const r = await fetch(api('/api/poll'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
+        body: JSON.stringify({ state: st.state, error: st.error, rate: st.rate, ack: st.ack, rec: st.state === 'rec' ? st.rec : 0, peak: db(peak), agent: st.agent || navigator.userAgent }),
+      });
+      if (r.status === 403) { show('s-nokey'); busy = false; return; }
+      const j = await r.json();
+      st.online = true; st.lastOk = Date.now();
+      act(j.cmd);
+    } catch (e) {
+      if (Date.now() - st.lastOk > 3000) st.online = false;
+    }
+    busy = false;
+  }
+  setInterval(poll, 150);
+  poll();
+
+  // ---------- screen ----------
+  function draw() {
+    requestAnimationFrame(draw);
+    st.shown = Math.max(st.lastBlock || -120, st.shown - 1.2);
+    const pct = Math.max(0, Math.min(100, (st.shown + 60) / 60 * 100));
+    const m = $('meter'); m.firstElementChild.style.width = pct + '%';
+    m.classList.toggle('clip', st.shown >= -1);
+    $('lvl').textContent = st.shown <= -100 ? '-' : st.shown >= -1 ? '너무 커요' : Math.round(st.shown) + ' dB';
+    const link = $('link');
+    link.innerHTML = st.online
+      ? (st.state === 'rec' ? '<span class="dot rec"></span>녹음 중' : '<span class="dot"></span>PC와 연결됐어요')
+      : '<span class="dot off"></span>PC와 연결이 끊겼어요';
+    const title = $('r-title'), text = $('r-text'), big = $('r-big');
+    if (!st.online) {
+      title.textContent = 'PC를 찾고 있어요';
+      text.textContent = 'PC와 휴대폰이 같은 Wi‑Fi에 있는지, PC에서 Sound FOH가 켜져 있는지 확인해 주세요.';
+      big.hidden = true;
+    } else if (st.state === 'rec') {
+      title.textContent = '녹음 중이에요';
+      text.textContent = '휴대폰을 건드리지 말고 조용히 기다려 주세요.';
+      big.hidden = false; big.textContent = Math.floor((Date.now() - st.recT0) / 1000) + '초';
+    } else if (st.state === 'sending') {
+      title.textContent = 'PC로 보내는 중이에요';
+      text.textContent = '조금만 기다려 주세요. 이 화면을 닫지 마세요.';
+      big.hidden = false; big.textContent = Math.round(st.sending * 100) + '%';
+    } else {
+      title.textContent = '측정 준비가 됐어요';
+      text.textContent = '측정은 PC에서 시작해요. 이 화면을 켜 둔 채로 두세요.';
+      big.hidden = true;
+    }
+  }
+})();
+</script>
+</body>
+</html>
