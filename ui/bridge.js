@@ -512,9 +512,9 @@
     passNext = true; try { (document.querySelector('[data-act="next"]') || b).click(); } finally { passNext = false; }
   }, true);
 
-  // ---------- exclusive mode: a music app that takes the output alone skips the correction ----------
+  // ---------- exclusive mode: a music app that takes the output alone skips the correction (settings screen) ----------
   const EXCL = {};   // engine id -> true (allowed) | false (off) | null (can't tell)
-  const XS = { busy: false, err: '', off: new Set(), asking: new Set() };
+  const XS = { busy: false, err: '', asking: new Set() };
   async function exclCheck(dev) {
     if (!dev || XS.asking.has(dev)) return;
     XS.asking.add(dev);
@@ -522,7 +522,7 @@
     XS.asking.delete(dev);
     const changed = EXCL[dev] !== v;
     EXCL[dev] = v;
-    if (changed && devId[S.out] === dev && ['output', 'settings'].includes(key())) render();
+    if (changed && devId[S.out] === dev && key() === 'settings') render();
   }
   function exclState() {
     const dev = devId[S.out];
@@ -541,25 +541,13 @@
       </ol>
       <button class="btn inline" data-act="soundpanel">Windows 소리 설정 열기</button>`;
   }
-  const exclBtn = (label) => `<button class="btn inline" data-act="excloff" ${XS.busy ? 'disabled' : ''}>${XS.busy ? '끄는 중… Windows가 물어보면 ‘예’' : label}</button>`;
-  // output screen: under the volume, only when it matters
-  window.exclBox = function () {
-    const v = exclState();
-    if (v === false) return XS.off.has(devId[S.out]) ? '<div class="excl ok"><p>독점 모드가 꺼져 있어요 ✓</p></div>' : '';
-    if (v !== true) return '';
-    return `<div class="excl">
-      <p><b>독점 모드가 켜져 있어요</b>일부 음악 앱이 이 모드로 소리를 내면 Sound FOH 보정이 빠져요.</p>
-      ${exclBtn('독점 모드 끄기')}
-      ${XS.err ? exclManual() : ''}
-    </div>`;
-  };
-  // settings: the real state, with the same button
+  // settings only, kept quiet: common apps (YouTube, Melon...) never use exclusive mode
   window.exclRow = function () {
     const v = exclState();
-    const val = v === true ? '<span class="stat warn"><i></i>켜져 있음</span>' : v === false ? '<span class="stat ok"><i></i>꺼져 있음</span>' : '확인할 수 없음';
+    const val = XS.busy ? '끄는 중… Windows가 물어보면 ‘예’' : v === true ? '허용됨' : v === false ? '꺼짐' : '확인할 수 없음';
     const row = `<div class="srow"><span class="t">독점 모드</span><span class="v">${val}</span>${v === true && !XS.busy ? '<button class="tool" data-act="excloff">끄기</button>' : ''}</div>`;
-    const more = v === true ? `<div class="excl"><p>켜져 있으면 일부 음악 앱에서 보정이 빠져요.</p>${XS.busy ? exclBtn('') : ''}${XS.err ? exclManual() : ''}</div>` : '';
-    return row + more + '<p class="snote">ASIO로 소리를 내는 앱에는 EQ가 적용되지 않아요.</p>';
+    const more = XS.err ? `<div class="excl">${exclManual()}</div>` : '';
+    return row + more + '<p class="snote">독점 모드나 ASIO로 소리를 내는 일부 음악 앱에는 EQ가 적용되지 않아요. 유튜브·멜론 같은 앱은 상관없어요.</p>';
   };
   window.addEventListener('click', async (e) => {
     const b = e.target.closest && e.target.closest('[data-act="excloff"],[data-act="soundpanel"]');
@@ -583,7 +571,7 @@
     if (now) {
       if (v === null) v = await invoke('exclusive_allowed', { device: now }).catch(() => null);
       EXCL[now] = v;
-      if (v === false) { XS.off.add(now); XS.err = ''; }
+      if (v === false) XS.err = '';
       else if (!XS.err) XS.err = '설정이 바뀌지 않았어요.';
     }
     render();
@@ -915,7 +903,7 @@
   window.addEventListener('focus', () => {
     if (['output', 'input'].includes(key())) loadDevices();
     // the exclusive-mode switch may have been changed in Windows' Sound window meanwhile
-    if (['output', 'settings'].includes(key()) && devId[S.out] && !XS.busy) exclCheck(devId[S.out]).then(() => { if (EXCL[devId[S.out]] === false) { XS.err = ''; XS.off.add(devId[S.out]); render(); } });
+    if (key() === 'settings' && devId[S.out] && !XS.busy) exclCheck(devId[S.out]).then(() => { if (EXCL[devId[S.out]] === false && XS.err) { XS.err = ''; render(); } });
   });
 
   // in the app, the sample-data bar is only for screens that are not real yet

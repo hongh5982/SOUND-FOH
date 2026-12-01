@@ -317,12 +317,9 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .stat i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .stat.ok { color: var(--ok); } .stat.warn { color: var(--warn); }
 .snote { margin: 0; padding: 0 14px 12px; color: var(--sub); font-size: 14px; }
-.excl { background: var(--surface); border-radius: 20px; padding: 18px 20px; display: grid; gap: 14px; }
-.excl p { margin: 0; color: var(--sub); font-size: 15px; line-height: 1.5; }
-.excl p b { display: block; color: var(--warn); font-size: 16px; margin-bottom: 2px; }
-.excl.ok p { color: var(--ok); font-weight: 700; }
-.excl .xerr { color: var(--bad); }
-.sgroup .excl { background: none; padding: 0 14px 14px; }
+.excl { display: grid; gap: 14px; }
+.excl .xerr { margin: 0; color: var(--bad); font-size: 14px; line-height: 1.5; }
+.sgroup .excl { padding: 0 14px 14px; }
 .sdet { padding: 0 14px; } .sdet summary { cursor: pointer; font-weight: 700; padding: 14px 0; list-style: none; display: flex; justify-content: space-between; }
 .sdet summary::-webkit-details-marker { display: none; }
 .sdet summary::after { content: '›'; color: var(--sub); font-size: 20px; line-height: 1; transition: transform .2s; }
@@ -773,7 +770,6 @@ const VIEWS = {
         <div class="fader"><input type="range" id="outVol" min="0" max="100" value="${S.outVol}" aria-label="출력 볼륨"><span class="readout" id="outVolR">${S.outVol}%</span></div>
         <button class="btn inline ${S.tone ? 'on' : ''}" data-act="tone">${S.tone ? '테스트 음 멈추기' : '테스트 음 듣기'}</button>
       </div>` : ''}
-      ${S.out && window.exclBox ? window.exclBox() : ''}
     </div>
     ${btnNext()}`,
 

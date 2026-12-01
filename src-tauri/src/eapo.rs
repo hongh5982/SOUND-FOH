@@ -189,12 +189,13 @@ mod win {
     }
 
     /// "Allow applications to take exclusive control" for the output. True means an app can take the
-    /// device in exclusive mode, which skips Equalizer APO. None when the endpoint or value is not found.
+    /// device in exclusive mode, which skips Equalizer APO. None when the endpoint is not found.
+    /// Windows writes the value only once the box has been changed; with no value it is allowed.
     pub fn exclusive_allowed(device: &str) -> Option<bool> {
-        let guid = find_endpoint(device)?;
+        let guid = find_endpoint(device_name(device))?;
         let props = read(&format!(r"{RENDER}\{guid}\Properties"))?;
-        let v: u32 = props.get_value(P_EXCLUSIVE).ok()?;
-        Some(v != 0)
+        let Ok(raw) = props.get_raw_value(P_EXCLUSIVE) else { return Some(true) };
+        Some(raw.bytes.iter().any(|b| *b != 0))
     }
 
     fn fx_values(guid: &str) -> Option<Vec<String>> {
