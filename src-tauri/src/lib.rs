@@ -88,6 +88,15 @@ async fn phone_start(app: tauri::AppHandle, ph: State<'_, phone::Phone>, fresh: 
     ph.start(&dir, fresh.unwrap_or(false))
 }
 
+/// Which network the PC is on (Wi‑Fi name, or wired), to show next to the QR code.
+#[tauri::command]
+async fn phone_network(ph: State<'_, phone::Phone>) -> Result<phone::Net, String> {
+    let Some(ip) = phone::local_ip() else { return Ok(phone::Net::default()) };
+    let net = tauri::async_runtime::spawn_blocking(move || phone::network(ip)).await.map_err(|e| e.to_string())?;
+    ph.set_net(if net.kind == "wifi" { &net.name } else { "" });
+    Ok(net)
+}
+
 #[tauri::command]
 fn phone_status(ph: State<phone::Phone>) -> phone::Status {
     ph.status()
@@ -286,6 +295,7 @@ pub fn run() {
             measure_stop,
             save_measurement,
             phone_start,
+            phone_network,
             phone_status,
             phone_level,
             phone_record,

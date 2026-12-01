@@ -46,6 +46,8 @@ struct State {
     rec_id: u64,
     /// Finished recording: id, sample rate, f32 little-endian samples.
     take: Option<(u64, u32, Vec<u8>)>,
+    /// Name of the Wi‑Fi the PC is on (shown on the phone page when the link drops).
+    net: String,
 }
 
 pub struct Phone {
@@ -101,6 +103,54 @@ pub fn local_ip() -> Option<IpAddr> {
     if ip.is_unspecified() || ip.is_loopback() { None } else { Some(ip) }
 }
 
+#[derive(Serialize, Clone, Default)]
+pub struct Net {
+    /// "wifi", "wired", or "" when it can't be told
+    pub kind: String,
+    /// The Wi‑Fi name (SSID); for a wired link, Windows' name for the network
+    pub name: String,
+}
+
+/// Which network the PC reaches the phone through: Wi‑Fi (and its name) or a cable.
+/// Asks Windows through a hidden PowerShell; takes about a second, so it's done apart from `start`.
+#[cfg(windows)]
+pub fn network(ip: IpAddr) -> Net {
+    use std::os::windows::process::CommandExt;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    // The name comes back as hex of its UTF-8 bytes, so Korean names survive the console's code page.
+    // Windows names a Wi-Fi network after its SSID (the connection profile name), so no netsh output is read.
+    let script = format!(
+        r#"$ErrorActionPreference='SilentlyContinue'
+$a = Get-NetIPAddress -IPAddress '{ip}' | Select-Object -First 1
+if (-not $a) {{ exit }}
+$i = $a.InterfaceIndex
+$ad = Get-NetAdapter -InterfaceIndex $i
+$wifi = ($ad.NdisPhysicalMedium -eq 9) -or ($ad.PhysicalMediaType -match '802\.11')
+$name = (Get-NetConnectionProfile -InterfaceIndex $i | Select-Object -First 1).Name
+$hex = ([Text.Encoding]::UTF8.GetBytes([string]$name) | ForEach-Object {{ $_.ToString('x2') }}) -join ''
+if ($wifi) {{ 'wifi ' + $hex }} else {{ 'wired ' + $hex }}"#
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .creation_flags(NO_WINDOW)
+        .output();
+    let text = match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+        Err(_) => return Net::default(),
+    };
+    let (kind, hex) = text.split_once(' ').unwrap_or((text.as_str(), ""));
+    if kind != "wifi" && kind != "wired" {
+        return Net::default();
+    }
+    let bytes: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect();
+    Net { kind: kind.to_string(), name: String::from_utf8_lossy(&bytes).chars().take(64).collect() }
+}
+
+#[cfg(not(windows))]
+pub fn network(_ip: IpAddr) -> Net {
+    Net::default()
+}
+
 /// The certificate and key, made once and kept next to the app's other files.
 fn certificate(dir: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
     let (cp, kp) = (dir.join("phone-cert.pem"), dir.join("phone-key.pem"));
@@ -150,7 +200,8 @@ impl Phone {
         {
             let mut st = self.st.lock().unwrap();
             if st.key.is_empty() || fresh {
-                *st = State { key: random_key(), peak: -120.0, ..State::default() };
+                let net = std::mem::take(&mut st.net);
+                *st = State { key: random_key(), peak: -120.0, net, ..State::default() };
             }
         }
         let port = {
@@ -189,6 +240,11 @@ impl Phone {
             }
         }
         Err(format!("휴대폰 연결 창구를 열지 못했어요: {last}"))
+    }
+
+    /// Remembers the PC's Wi‑Fi name so the phone page can show it.
+    pub fn set_net(&self, name: &str) {
+        self.st.lock().unwrap().net = name.to_string();
     }
 
     pub fn status(&self) -> Status {
@@ -310,7 +366,7 @@ fn handle(mut req: tiny_http::Request, st: &Arc<Mutex<State>>) {
             if s.cmd.as_ref().and_then(|c| c.get("id")).and_then(|i| i.as_u64()).map(|i| i <= done).unwrap_or(false) {
                 s.cmd = None;
             }
-            let out = serde_json::json!({ "cmd": s.cmd });
+            let out = serde_json::json!({ "cmd": s.cmd, "net": s.net });
             drop(s);
             reply(req, 200, "application/json", out.to_string().into_bytes())
         }
