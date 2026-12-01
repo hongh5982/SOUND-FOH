@@ -262,7 +262,7 @@
   startRun = function (list, retry) {
     if (retry) RUN.round++; else { resetRun(); Object.keys(TAKES).forEach(k => delete TAKES[k]); list = passesOf(list); }
     RUN.queue = list; RUN.qi = 0; RUN.accepted = false;
-    list.forEach(k => Object.assign(RUN.res[k], { state: 'wait', peak: -99, clip: false, event: false, db: null, snr: null, fr: null }));
+    list.forEach(k => Object.assign(RUN.res[k], { state: 'wait', peak: -99, clip: false, event: false, db: null, snr: null, fr: null, shake: false }));
     S.step = STEPS.indexOf('run'); S.reached = Math.max(S.reached, S.step);
     RUN.sub = 'gap'; RUN.prog = 0;
     TAKE.layout = null;
