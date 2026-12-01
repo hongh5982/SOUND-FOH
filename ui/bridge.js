@@ -547,7 +547,7 @@
     const val = XS.busy ? '끄는 중… Windows가 물어보면 ‘예’' : v === true ? '허용됨' : v === false ? '꺼짐' : '확인할 수 없음';
     const row = `<div class="srow"><span class="t">독점 모드</span><span class="v">${val}</span>${v === true && !XS.busy ? '<button class="tool" data-act="excloff">끄기</button>' : ''}</div>`;
     const more = XS.err ? `<div class="excl">${exclManual()}</div>` : '';
-    return row + more + '<p class="snote">독점 모드나 ASIO로 소리를 내는 일부 음악 앱에는 EQ가 적용되지 않아요. 유튜브·멜론 같은 앱은 상관없어요.</p>';
+    return row + more + '<p class="snote">독점 모드나 ASIO로 소리를 내는 일부 음악 앱에는 EQ가 적용되지 않아요.</p>';
   };
   window.addEventListener('click', async (e) => {
     const b = e.target.closest && e.target.closest('[data-act="excloff"],[data-act="soundpanel"]');
