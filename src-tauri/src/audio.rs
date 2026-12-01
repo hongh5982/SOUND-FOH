@@ -99,10 +99,20 @@ const NOISE_SECS: f64 = 2.0;
 const TAIL_SECS: f64 = 1.5;
 /// Extra input recorded after the last output sample (output latency + room decay).
 const REC_EXTRA_SECS: f64 = 0.6;
+/// Sync chirp for a mic on another clock (the phone): one at the start, one before each sweep and one at
+/// the end, all from both speakers. The time between the first and the last, as recorded, tells how fast
+/// the phone's clock runs against the PC's; the one before each sweep lines that sweep up on its own, so a
+/// moment of lost audio on the phone between sweeps can't shift one speaker against the other.
+pub const SYNC_SECS: f64 = 0.25;
+const SYNC_F1: f64 = 500.0;
+const SYNC_F2: f64 = 10000.0;
+/// Quiet time after the first and the last sync chirp, and after the one before each sweep.
+const SYNC_GAP_SECS: f64 = 0.7;
+const SYNC_PRE_SECS: f64 = 0.5;
 
 #[derive(Serialize, Clone)]
 pub struct Seg {
-    /// "lead", "noise", "sweep" or "tail"
+    /// "lead", "noise", "sweep", "tail", or for the phone mic "sync" and "gap" (phase "start", "end" or the next sweep's)
     pub kind: &'static str,
     /// Phase name from the request ("noise", "L", "R", "LR"), empty for lead.
     pub phase: String,
@@ -141,14 +151,36 @@ fn sweep(fs: u32, amp: f32) -> Vec<f32> {
         .collect()
 }
 
+/// Same short chirp as `SYNC.chirp` in ui/sync.js (Hann window over the whole chirp).
+fn sync_chirp(fs: u32, amp: f32) -> Vec<f32> {
+    let fs = fs as f64;
+    let n = (SYNC_SECS * fs).round() as usize;
+    let l = SYNC_SECS / (SYNC_F2 / SYNC_F1).ln();
+    (0..n)
+        .map(|i| {
+            let t = i as f64 / fs;
+            let w = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos();
+            (amp as f64 * w * (2.0 * std::f64::consts::PI * SYNC_F1 * l * ((t / l).exp() - 1.0)).sin()) as f32
+        })
+        .collect()
+}
+
 /// Builds one continuous stereo program (interleaved L,R) for the given phases.
 /// Every sweep in one take shares the same clock, so L, R and L+R line up exactly.
-fn build_program(phases: &[String], fs: u32, level: f32) -> (Vec<f32>, Vec<Seg>, f32) {
+/// `sync` adds a chirp from both speakers before and after everything else (for the phone mic).
+fn build_program(phases: &[String], fs: u32, level: f32, sync: bool) -> (Vec<f32>, Vec<Seg>, f32) {
     let secs = |s: f64| (s * fs as f64).round() as u64;
     let amp = sweep_amp(level);
     let sw = sweep(fs, amp);
+    let chirp = if sync { sync_chirp(fs, amp) } else { Vec::new() };
     let mut segs = vec![Seg { kind: "lead", phase: String::new(), start: 0, len: secs(LEAD_SECS) }];
     let mut pos = secs(LEAD_SECS);
+    if sync {
+        segs.push(Seg { kind: "sync", phase: "start".into(), start: pos, len: chirp.len() as u64 });
+        pos += chirp.len() as u64;
+        segs.push(Seg { kind: "gap", phase: "start".into(), start: pos, len: secs(SYNC_GAP_SECS) });
+        pos += secs(SYNC_GAP_SECS);
+    }
     for p in phases {
         if p == "noise" {
             segs.push(Seg { kind: "noise", phase: p.clone(), start: pos, len: secs(NOISE_SECS) });
@@ -156,12 +188,31 @@ fn build_program(phases: &[String], fs: u32, level: f32) -> (Vec<f32>, Vec<Seg>,
         }
     }
     for p in phases.iter().filter(|p| *p != "noise") {
+        if sync {
+            segs.push(Seg { kind: "sync", phase: p.clone(), start: pos, len: chirp.len() as u64 });
+            pos += chirp.len() as u64;
+            segs.push(Seg { kind: "gap", phase: p.clone(), start: pos, len: secs(SYNC_PRE_SECS) });
+            pos += secs(SYNC_PRE_SECS);
+        }
         segs.push(Seg { kind: "sweep", phase: p.clone(), start: pos, len: sw.len() as u64 });
         pos += sw.len() as u64;
         segs.push(Seg { kind: "tail", phase: p.clone(), start: pos, len: secs(TAIL_SECS) });
         pos += secs(TAIL_SECS);
     }
+    if sync {
+        segs.push(Seg { kind: "sync", phase: "end".into(), start: pos, len: chirp.len() as u64 });
+        pos += chirp.len() as u64;
+        segs.push(Seg { kind: "gap", phase: "end".into(), start: pos, len: secs(SYNC_GAP_SECS) });
+        pos += secs(SYNC_GAP_SECS);
+    }
     let mut prog = vec![0f32; pos as usize * 2];
+    for s in segs.iter().filter(|s| s.kind == "sync") {
+        for (i, v) in chirp.iter().enumerate() {
+            let k = (s.start as usize + i) * 2;
+            prog[k] = *v;
+            prog[k + 1] = *v;
+        }
+    }
     for s in segs.iter().filter(|s| s.kind == "sweep") {
         let (l, r) = match s.phase.as_str() {
             "L" => (true, false),
@@ -206,7 +257,7 @@ enum Cmd {
     ToneStop,
     MeterStart(String, usize, Sender<Result<(), String>>),
     MeterStop,
-    MeasureStart(String, String, usize, Vec<String>, f32, Sender<Result<Layout, String>>),
+    MeasureStart(String, String, usize, Vec<String>, f32, bool, Sender<Result<Layout, String>>),
     MeasureStop,
 }
 
@@ -228,7 +279,7 @@ impl AudioCtl {
             // The streams play while they are held here; clearing one stops it.
             let mut tone: Option<cpal::Stream> = None;
             let mut meter: Option<cpal::Stream> = None;
-            let mut meas: Option<(cpal::Stream, cpal::Stream)> = None;
+            let mut meas: Option<(cpal::Stream, Option<cpal::Stream>)> = None;
             for cmd in rx {
                 match cmd {
                     Cmd::ToneStart(id, alt, done) => {
@@ -244,12 +295,12 @@ impl AudioCtl {
                         let _ = done.send(r);
                     }
                     Cmd::MeterStop => drop(meter.take()),
-                    Cmd::MeasureStart(out_id, in_id, ch, phases, level, done) => {
+                    Cmd::MeasureStart(out_id, in_id, ch, phases, level, sync, done) => {
                         // a take needs the devices to itself
                         drop(tone.take());
                         drop(meter.take());
                         drop(meas.take());
-                        let r = open_take(&out_id, &in_id, ch, &phases, level, &tk, &p).map(|(o, i, layout)| {
+                        let r = open_take(&out_id, &in_id, ch, &phases, level, sync, &tk, &p).map(|(o, i, layout)| {
                             meas = Some((o, i));
                             layout
                         });
@@ -293,9 +344,10 @@ impl AudioCtl {
         self.send(Cmd::MeterStop);
     }
 
-    pub fn measure_start(&self, output: String, input: String, ch: usize, phases: Vec<String>, level: f32) -> Result<Layout, String> {
+    /// An empty `input` plays the program only (the phone records it); `sync` adds the sync chirps.
+    pub fn measure_start(&self, output: String, input: String, ch: usize, phases: Vec<String>, level: f32, sync: bool) -> Result<Layout, String> {
         let (tx, rx) = channel();
-        self.send(Cmd::MeasureStart(output, input, ch, phases, level, tx));
+        self.send(Cmd::MeasureStart(output, input, ch, phases, level, sync, tx));
         rx.recv().map_err(|e| e.to_string())?
     }
     pub fn measure_status(&self) -> TakeStatus {
@@ -440,16 +492,24 @@ where
 }
 
 // ---------- measurement take: play the program and record at the same time ----------
-fn open_take(out_id: &str, in_id: &str, ch: usize, phases: &[String], level: f32, take: &Arc<Take>, peak: &Arc<AtomicU32>) -> Result<(cpal::Stream, cpal::Stream, Layout), String> {
+fn open_take(out_id: &str, in_id: &str, ch: usize, phases: &[String], level: f32, sync: bool, take: &Arc<Take>, peak: &Arc<AtomicU32>) -> Result<(cpal::Stream, Option<cpal::Stream>, Layout), String> {
     let odev = find(true, out_id)?;
-    let idev = find(false, in_id)?;
     let ocfg = odev.default_output_config().map_err(|e| e.to_string())?;
-    let icfg = idev.default_input_config().map_err(|e| e.to_string())?;
-    let (ofmt, ifmt) = (ocfg.sample_format(), icfg.sample_format());
-    let (ocfg, icfg): (cpal::StreamConfig, cpal::StreamConfig) = (ocfg.into(), icfg.into());
-    let (out_rate, in_rate) = (ocfg.sample_rate.0, icfg.sample_rate.0);
+    let ofmt = ocfg.sample_format();
+    let ocfg: cpal::StreamConfig = ocfg.into();
+    let out_rate = ocfg.sample_rate.0;
+    // no input: the phone records, this only plays
+    let inp = if in_id.is_empty() {
+        None
+    } else {
+        let idev = find(false, in_id)?;
+        let icfg = idev.default_input_config().map_err(|e| e.to_string())?;
+        let ifmt = icfg.sample_format();
+        Some((idev, ifmt, cpal::StreamConfig::from(icfg)))
+    };
+    let in_rate = inp.as_ref().map(|i| i.2.sample_rate.0).unwrap_or(out_rate);
 
-    let (prog, segs, amp) = build_program(phases, out_rate, level);
+    let (prog, segs, amp) = build_program(phases, out_rate, level, sync);
     let total = (prog.len() / 2) as u64;
     let rec_need = (total as f64 * in_rate as f64 / out_rate as f64 + REC_EXTRA_SECS * in_rate as f64) as u64;
     let layout = Layout { out_rate, in_rate, total, segs, sweep_amp: amp };
@@ -463,20 +523,30 @@ fn open_take(out_id: &str, in_id: &str, ch: usize, phases: &[String], level: f32
     {
         let mut r = take.rec.lock().unwrap();
         r.clear();
-        r.reserve(rec_need as usize + in_rate as usize * 2);
+        if inp.is_some() {
+            r.reserve(rec_need as usize + in_rate as usize * 2);
+        }
     }
     *take.error.lock().unwrap() = None;
     peak.store(0f32.to_bits(), Ordering::Relaxed);
 
     // input first, so the recording already runs when the first sweep leaves the speakers
-    let istream = by_format!(ifmt, take_in_stream, &idev, &icfg, ch, take.clone(), peak.clone(), rec_need)?;
-    istream.play().map_err(|e| e.to_string())?;
-    let ostream = by_format!(ofmt, take_out_stream, &odev, &ocfg, Arc::new(prog), take.clone())?;
+    let istream = match inp {
+        Some((idev, ifmt, icfg)) => {
+            let s = by_format!(ifmt, take_in_stream, &idev, &icfg, ch, take.clone(), peak.clone(), rec_need)?;
+            s.play().map_err(|e| e.to_string())?;
+            Some(s)
+        }
+        None => None,
+    };
+    // without an input the take is done once the output has played everything plus the room's decay
+    let play_only = if istream.is_none() { Some(total + (REC_EXTRA_SECS * out_rate as f64) as u64) } else { None };
+    let ostream = by_format!(ofmt, take_out_stream, &odev, &ocfg, Arc::new(prog), take.clone(), play_only)?;
     ostream.play().map_err(|e| e.to_string())?;
     Ok((ostream, istream, layout))
 }
 
-fn take_out_stream<T: SizedSample + FromSample<f32>>(dev: &cpal::Device, cfg: &cpal::StreamConfig, prog: Arc<Vec<f32>>, take: Arc<Take>) -> Result<cpal::Stream, String> {
+fn take_out_stream<T: SizedSample + FromSample<f32>>(dev: &cpal::Device, cfg: &cpal::StreamConfig, prog: Arc<Vec<f32>>, take: Arc<Take>, play_only: Option<u64>) -> Result<cpal::Stream, String> {
     let chans = cfg.channels as usize;
     let total = prog.len() / 2;
     let mut n = 0usize;
@@ -500,6 +570,11 @@ fn take_out_stream<T: SizedSample + FromSample<f32>>(dev: &cpal::Device, cfg: &c
                 n += 1;
             }
             take.played.store(n.min(total) as u64, Ordering::Relaxed);
+            if let Some(end) = play_only {
+                if n as u64 >= end {
+                    take.done.store(true, Ordering::Relaxed);
+                }
+            }
         },
         move |e| err_fn(e),
         None,
@@ -554,7 +629,7 @@ mod tests {
     #[test]
     fn program_layout() {
         let phases: Vec<String> = ["noise", "L", "R", "LR"].iter().map(|s| s.to_string()).collect();
-        let (prog, segs, amp) = build_program(&phases, 48000, 1.0);
+        let (prog, segs, amp) = build_program(&phases, 48000, 1.0, false);
         assert_eq!(amp, 0.5);
         let kinds: Vec<_> = segs.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, ["lead", "noise", "sweep", "tail", "sweep", "tail", "sweep", "tail"]);
@@ -571,6 +646,27 @@ mod tests {
         // peak stays at the sweep amplitude
         let pk = prog.iter().fold(0f32, |m, v| m.max(v.abs()));
         assert!((pk - 0.5).abs() < 1e-3, "{pk}");
+    }
+
+    #[test]
+    fn sync_chirps_wrap_the_program() {
+        let phases: Vec<String> = ["noise", "L", "R"].iter().map(|s| s.to_string()).collect();
+        let (prog, segs, _) = build_program(&phases, 48000, 1.0, true);
+        let kinds: Vec<_> = segs.iter().map(|s| s.kind).collect();
+        assert_eq!(kinds, ["lead", "sync", "gap", "noise", "sync", "gap", "sweep", "tail", "sync", "gap", "sweep", "tail", "sync", "gap"]);
+        let phs: Vec<_> = segs.iter().map(|s| s.phase.as_str()).collect();
+        assert_eq!(phs, ["", "start", "start", "noise", "L", "L", "L", "L", "R", "R", "R", "R", "end", "end"]);
+        let total: u64 = segs.iter().map(|s| s.len).sum();
+        assert_eq!(prog.len() as u64, total * 2);
+        // the chirp plays on both speakers
+        let s = &segs[1];
+        let mid = (s.start + s.len / 2) as usize;
+        assert!(prog[mid * 2].abs() > 0.0 && prog[mid * 2] == prog[mid * 2 + 1]);
+        assert_eq!(s.len, 12000);
+        // the first samples match ui/sync.js (checked by printing both)
+        let c = sync_chirp(48000, 0.5);
+        assert_eq!(c[0], 0.0);
+        assert!((c[6000].abs()) <= 0.5);
     }
 
     #[test]

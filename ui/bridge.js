@@ -10,7 +10,7 @@
   const TAKE = { on: false, layout: null, played: 0, done: false, err: null, meter: -120, t0: 0, busy: false, finishing: false };
 
   const LOOPBACK = /stereo ?mix|스테레오 ?믹스|what ?u ?hear|loopback|wave ?out|루프백/i;
-  const real = () => S.type !== 'phone'; // the phone mic needs the phone app (later step)
+  const phoneMic = () => S.type === 'phone';  // the phone records in its browser (src-tauri/phone, ui/sync.js)
   const chIndex = () => S.ch === 'Mono' ? 0 : S.ch ? Math.max(0, parseInt(S.ch.replace(/\D/g, ''), 10) - 1) : -1;
 
   function note(msg) {
@@ -59,10 +59,14 @@
     }
 
     const ch = chIndex();
-    const wantMeter = ['input', 'level'].includes(k) && real() && devId[S.inp] && ch >= 0 ? `${S.inp}:${ch}` : null;
+    const wantMeter = !['input', 'level'].includes(k) ? null
+      : phoneMic() ? (S.phoneLinked ? 'phone' : null)
+      : devId[S.inp] && ch >= 0 ? `${S.inp}:${ch}` : null;
     if (wantMeter !== meterOn) {
+      const was = meterOn;
       meterOn = wantMeter;
-      if (!wantMeter) invoke('meter_stop');
+      if (!wantMeter) { if (was !== 'phone') invoke('meter_stop'); }
+      else if (wantMeter === 'phone') { if (was) invoke('meter_stop'); }
       else {
         try { await invoke('meter_start', { device: devId[S.inp], channel: ch }); }
         catch (e) { meterOn = null; note('마이크를 열 수 없어요: ' + e); }
@@ -70,14 +74,25 @@
     }
 
     // leaving the run screen or pressing stop ends the take
-    if (TAKE.on && !active() && RUN.sub !== 'done') { TAKE.on = false; invoke('measure_stop'); }
-    if (CHECK.on && !tuneAlive()) { CHECK.on = false; invoke('measure_stop'); }
+    if (TAKE.on && !active() && RUN.sub !== 'done') { TAKE.on = false; invoke('measure_stop'); if (TAKE.phone) invoke('phone_cancel'); }
+    if (CHECK.on && !tuneAlive()) { CHECK.on = false; invoke('measure_stop'); if (CHECK.rid) invoke('phone_cancel'); }
     keepProfiles();
   }
 
   // the screen re-renders often; check the audio after each render
   const baseRender = render;
-  render = function () { baseRender.apply(this, arguments); sync(); };
+  render = function () { baseRender.apply(this, arguments); sync(); phoneLowNote(); };
+  // result screen: say why the lowest bass isn't judged with a phone
+  function phoneLowNote() {
+    if (key() !== 'result' || !phoneMic() || !ANA || !(ANA.lowHz > 30)) return;
+    const body = document.querySelector('#main .body') || document.querySelector('#main');
+    if (!body || body.querySelector('.phone-low')) return;
+    const p = document.createElement('p');
+    p.className = 'phone-low';
+    p.style.cssText = 'color:#8a8a8a;font-size:14px;line-height:1.5;margin:12px 0 0';
+    p.textContent = `휴대폰 마이크는 ${ANA.lowHz} Hz 아래의 아주 낮은 저음을 정확히 듣지 못해서, 그 아래는 문제 찾기와 튜닝에서 뺐어요.`;
+    body.appendChild(p);
+  }
 
   // ---------- meters ----------
   function meterLoop(id, label) {
@@ -86,24 +101,21 @@
       if (polling || !meterOn) return;
       polling = true;
       try {
-        const peak = await invoke('meter_level');   // dBFS since the last poll
+        const peak = await invoke(meterOn === 'phone' ? 'phone_level' : 'meter_level');   // dBFS since the last poll
         const db = Math.min(0, peak + (id === 'inLvl' ? S.gain || 0 : 0));
         shown = Math.max(db, shown - 2.5);          // fast up, slow down
-        setLvl(id, shown, ...label(shown, peak));
+        if (meterOn === 'phone' && !PH.connected) setLvl(id, -120, '', '휴대폰 연결이 끊겼어요');
+        else setLvl(id, shown, ...label(shown, peak));
       } catch (e) { note(String(e)); }
       polling = false;
     });
   }
-  const baseInMeter = startInMeter;
   startInMeter = function () {
-    if (!real()) return baseInMeter();
-    if (!S.ch) return;
+    if (phoneMic() ? !S.phoneLinked : !S.ch) return;
     sync();
     meterLoop('inLvl', (db, peak) => peak >= -1 ? ['clip', '너무 커요'] : db < -60 ? ['', '소리가 거의 없어요'] : ['', `${Math.round(db)} dB`]);
   };
-  const baseLvMeter = startLvMeter;
   startLvMeter = function () {
-    if (!real()) return baseLvMeter();
     sync();
     meterLoop('lvLvl', (db, peak) => peak >= -1 ? ['clip', '너무 커요, 줄여 주세요'] : S.outLvl <= 0 ? ['', '천천히 올려 보세요'] : db < -45 ? ['', '마이크에 소리가 작게 들어와요'] : ['', `${Math.round(db)} dB`]);
   };
@@ -114,24 +126,115 @@
     if ((id === 'outVol' && tone === 'alt') || (id === 'outLvl' && tone === 'both')) invoke('tone_volume', { volume: toneVol() });
   });
 
+  // ---------- phone as the mic: link by QR code, then record on the phone ----------
+  const PH = { link: null, err: '', connected: false, state: '', perr: '', seen: 0, busy: false, starting: null };
+  // a phone's mic hears little below about 60 Hz, so that range is left out of the problems and the tuning
+  const PHONE_LOW_HZ = 60;
+  const micOpts = () => (phoneMic() ? { lowHz: PHONE_LOW_HZ } : {});
+  const PHONE_GONE = '휴대폰과 연결이 끊겼어요. 휴대폰의 Sound FOH 화면이 켜져 있는지, PC와 같은 Wi‑Fi인지 확인해 주세요.';
+  // opens the phone page on the PC (once) and gets the address for the QR code
+  function phoneOpen(fresh) {
+    if (PH.starting && !fresh) return PH.starting;
+    PH.starting = invoke('phone_start', { fresh: !!fresh }).then(l => { PH.link = l; PH.err = ''; }).catch(e => { PH.err = String(e); PH.starting = null; });
+    return PH.starting.then(() => { if (key() === 'input' && phoneMic() && !S.phoneLinked) render(); });
+  }
+  // the QR code on the input screen is the real one (the screen shows a sample one without the app)
+  qrSVG = function () {
+    if (!PH.link || !PH.link.qr) return '<div class="qr"></div>';
+    return PH.link.qr.replace(/<\?xml[^>]*>/, '').replace('<svg', '<svg class="qr" role="img" aria-label="휴대폰 연결용 QR 코드"');
+  };
+  // the line under the steps: what the PC is waiting for, and the address to type when the camera can't read the code
+  window.phoneWait = function () {
+    if (PH.err) return `<p class="engine-err" style="color:#ff5a52;font-size:14px;line-height:1.5">${esc(PH.err)}</p>`;
+    if (!PH.link) return '<p class="phwait">연결을 준비하는 중…</p>';
+    const msg = PH.connected && PH.state === 'error' ? `휴대폰: ${esc(PH.perr)}`
+      : PH.connected ? '휴대폰이 연결됐어요. 휴대폰에서 ‘마이크 켜기’를 눌러 주세요.'
+      : '휴대폰을 기다리는 중…';
+    return `<p class="phwait">${msg}</p><p class="phurl">카메라로 안 되면 휴대폰 브라우저에 직접 입력: <b>${esc(PH.link.url)}</b></p>`;
+  };
+  async function phonePoll() {
+    if (!phoneMic() || PH.busy) return;
+    if (!PH.link && !PH.err) phoneOpen();
+    PH.busy = true;
+    try {
+      const st = await invoke('phone_status');
+      const before = `${PH.connected}|${PH.state}|${PH.perr}`;
+      PH.connected = st.connected; PH.state = st.state; PH.perr = st.error;
+      if (st.connected) PH.seen = performance.now();
+      const ready = st.connected && st.state !== 'idle' && st.state !== 'error';
+      if (key() === 'input' && !S.phoneLinked) {
+        if (ready) { S.phoneLinked = true; render(); startInMeter(); }
+        else if (before !== `${PH.connected}|${PH.state}|${PH.perr}`) render();
+      }
+    } catch (e) { /* the app is closing */ }
+    PH.busy = false;
+  }
+  setInterval(phonePoll, 400);
+  // "연결 끊기": a new key, so the phone has to scan the new QR code
+  window.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('[data-act="unlink"]');
+    if (!b || !phoneMic()) return;
+    PH.link = null; PH.connected = false; PH.state = '';
+    phoneOpen(true);
+  }, true);
+
+  // tells the phone to record and waits until it does
+  async function phoneBegin(live) {
+    const id = await invoke('phone_record');
+    const t0 = performance.now();
+    for (;;) {
+      await wait(100);
+      if (!live()) { invoke('phone_cancel'); return 0; }
+      const st = await invoke('phone_status');
+      if (st.rec_id === id && st.state === 'rec') return id;
+      if (performance.now() - t0 > 5000) {
+        invoke('phone_cancel');
+        throw new Error('휴대폰이 녹음을 시작하지 못했어요. 휴대폰의 Sound FOH 화면이 켜져 있는지 확인해 주세요.');
+      }
+    }
+  }
+  // the sound is over: the phone stops and sends its recording
+  async function phoneCollect(id, live) {
+    await invoke('phone_end', { id });
+    const t0 = performance.now();
+    for (;;) {
+      await wait(150);
+      if (!live()) { invoke('phone_cancel'); return null; }
+      const st = await invoke('phone_status');
+      if (st.take_id === id) {
+        const buf = await invoke('phone_take');
+        return { data: new Float32Array(buf), rate: st.take_rate };
+      }
+      if (!st.connected && performance.now() - PH.seen > 6000) throw new Error(PHONE_GONE);
+      if (performance.now() - t0 > 60000) throw new Error('휴대폰에서 녹음 파일이 오지 않아요. 다시 측정해 주세요.');
+    }
+  }
+
   // ---------- measurement ----------
   // One take plays room noise, then each sweep with a quiet tail, while recording the mic.
 
   function fail(msg) {
     TAKE.on = false; invoke('measure_stop');
+    if (TAKE.phone) invoke('phone_cancel');
     RUN.sub = 'stopped'; stopLoop(); render(); note(msg);
   }
 
+  // the take's settings: the phone records by itself, so the PC only plays (with the sync chirps)
+  const takeArgs = (phases) => phoneMic()
+    ? { output: devId[S.out], input: '', channel: 0, phases, level: Math.max(0, Math.min(1, S.outLvl / 100)), sync: true }
+    : { output: devId[S.out], input: devId[S.inp], channel: chIndex(), phases, level: Math.max(0, Math.min(1, S.outLvl / 100)) };
+  const micReady = () => phoneMic() ? PH.connected && PH.state !== 'idle' && PH.state !== 'error' : devId[S.inp] && chIndex() >= 0;
+
   async function startTake(list) {
-    if (!devId[S.out] || !devId[S.inp] || chIndex() < 0) return fail('출력 장치와 마이크를 먼저 골라 주세요.');
-    Object.assign(TAKE, { on: true, layout: null, played: 0, done: false, err: null, meter: -120, t0: performance.now(), busy: false, finishing: false, noisePeak: -120 });
+    if (!devId[S.out] || !micReady()) return fail(phoneMic() ? PHONE_GONE : '출력 장치와 마이크를 먼저 골라 주세요.');
+    Object.assign(TAKE, { on: true, layout: null, played: 0, done: false, err: null, meter: -120, t0: performance.now(), busy: false, finishing: false, noisePeak: -120, phone: phoneMic(), rid: 0 });
     try {
       await clearCorrection();      // measure the speakers as they are, without Sound FOH's correction
       await countdown('측정 시작까지');
       if (!TAKE.on) return;
-      TAKE.layout = await invoke('measure_start', {
-        output: devId[S.out], input: devId[S.inp], channel: chIndex(), phases: list, level: Math.max(0, Math.min(1, S.outLvl / 100)),
-      });
+      if (TAKE.phone) TAKE.rid = await phoneBegin(() => TAKE.on);
+      if (!TAKE.on) return;
+      TAKE.layout = await invoke('measure_start', takeArgs(list));
       TAKE.t0 = performance.now();
       if (key() === 'run' && active()) loop(runTick);
     } catch (e) { fail('측정을 시작할 수 없어요: ' + e); }
@@ -139,7 +242,6 @@
 
   const baseStartRun = startRun;
   startRun = function (list, retry) {
-    if (!real()) return baseStartRun(list, retry);
     if (retry) RUN.round++; else { resetRun(); Object.keys(TAKES).forEach(k => delete TAKES[k]); }
     RUN.queue = list; RUN.qi = 0; RUN.accepted = false;
     list.forEach(k => Object.assign(RUN.res[k], { state: 'wait', peak: -99, clip: false, event: false, db: null, snr: null, fr: null }));
@@ -152,7 +254,6 @@
   // "이어서 측정" starts a new take from the step that was stopped (room noise is checked again)
   const baseBeginPhase = beginPhase;
   beginPhase = function () {
-    if (!real()) return baseBeginPhase();
     // a stopped take is never analysed, so every sweep without a result is measured again
     const rest = SWEEPS.filter(k => RUN.queue.includes(k) && !RUN.res[k].fr);
     startRun(['noise', ...rest], true);
@@ -161,7 +262,7 @@
   function poll() {
     if (TAKE.busy) return;
     TAKE.busy = true;
-    Promise.all([invoke('measure_status'), invoke('meter_level')]).then(([st, m]) => {
+    Promise.all([invoke('measure_status'), invoke(TAKE.phone ? 'phone_level' : 'meter_level')]).then(([st, m]) => {
       TAKE.played = st.played; TAKE.done = st.done; TAKE.err = st.error; TAKE.offset = st.offset;
       TAKE.meter = m;
     }).catch(e => { TAKE.err = String(e); }).finally(() => { TAKE.busy = false; });
@@ -169,17 +270,17 @@
 
   const baseRunTick = runTick;
   runTick = function () {
-    if (!real()) return baseRunTick();
     if (!active() || !TAKE.on || !TAKE.layout || TAKE.finishing) return;
     poll();
     const L = TAKE.layout, el = performance.now() - TAKE.t0;
     if (TAKE.err) return fail(TAKE.err);
+    if (TAKE.phone && !PH.connected && performance.now() - PH.seen > 4000) return fail(PHONE_GONE);
     if (TAKE.played === 0 && el > 4000) return fail('스피커로 소리를 보낼 수 없어요. 출력 장치를 확인해 주세요.');
     if (TAKE.played >= L.total && !TAKE.done && el > L.total / L.out_rate * 1000 + 4000) return fail('마이크 소리가 들어오지 않아요. 입력 장치를 확인해 주세요.');
-    if (TAKE.done) return finish();
+    if (TAKE.done) return TAKE.phone ? finishPhone() : finish();
 
     // where in the program are we?
-    const pos = TAKE.played, seg = L.segs.find(s => pos < s.start + s.len) || L.segs[L.segs.length - 1];
+    const pos = TAKE.played, seg = shownSeg(L, pos);
     const qi = seg.kind === 'lead' ? 0 : Math.max(0, RUN.queue.indexOf(seg.phase));
     const sub = seg.kind === 'noise' ? 'noise' : seg.kind === 'sweep' ? 'sweep' : 'gap';
     const prog = Math.min(1, Math.max(0, (pos - seg.start) / seg.len));
@@ -207,6 +308,40 @@
       : sub === 'sweep' ? (db < -45 || db < floor + 10 ? '소리가 작아요' : '잘 들어와요') : '쉬는 중';
     setLvl('lvl', db, db >= -1 ? 'clip' : sub === 'noise' && db > -45 ? 'high' : '', txt);
   };
+
+  // a phone take's sync chirps: the first counts as the start (lead), the last as the end (last tail);
+  // the one before a sweep is the pause before that sweep
+  function shownSeg(L, pos) {
+    const seg = L.segs.find(s => pos < s.start + s.len) || L.segs[L.segs.length - 1];
+    if (seg.phase === 'start') return L.segs[0];
+    if (seg.phase === 'end') return L.segs.filter(s => s.kind === 'tail').pop() || seg;
+    return seg;
+  }
+
+  async function finishPhone() {
+    TAKE.finishing = true;
+    RUN.queue.forEach(k => { RUN.res[k].state = 'done'; });
+    RUN.sub = 'xfer'; RUN.prog = 0; stopLoop(); render();
+    const L = TAKE.layout;
+    let got, al;
+    try {
+      got = await phoneCollect(TAKE.rid, () => TAKE.on && RUN.sub === 'xfer');
+      if (!got) return;
+      al = SYNC.align(got.data, got.rate, L);
+    } catch (e) {
+      return fail(errText(e));
+    } finally {
+      invoke('measure_stop');
+    }
+    TAKE.on = false;
+    RUN.sub = 'done'; render();
+    try {
+      analyse(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), { rate: got.rate, ppm: +al.ppm.toFixed(1), startS: +al.start.toFixed(3), clear: Math.round(al.clear), jumpMs: +al.jumpMs.toFixed(2) });
+    } catch (e) {
+      return fail('측정 결과를 계산하지 못했어요: ' + e);
+    }
+    if (key() === 'run' && RUN.sub === 'done') go(STEPS.indexOf('check'));
+  }
 
   async function finish() {
     TAKE.finishing = true;
@@ -261,10 +396,12 @@
     return { fs, freqs, noiseDb, runs };
   }
 
-  function analyse(rec, offset) {
-    const L = TAKE.layout, t = readTake(rec, offset, L, RUN.res.noise.db), fs = t.fs, freqs = t.freqs;
+  function analyse(rec, offset, L = TAKE.layout, phone = null) {
+    const t = readTake(rec, offset, L, RUN.res.noise.db), fs = t.fs, freqs = t.freqs;
     // timing: how long after the recording started the speaker sound started (ms), kept with the saved run
     const out = { when: new Date().toISOString(), outRate: L.out_rate, inRate: L.in_rate, level: S.outLvl, offset, startMs: +(offset / L.in_rate * 1000).toFixed(1), runs: {} };
+    // phone mic: its sample rate, how far its clock was off (ppm) and when the first sync chirp arrived
+    if (phone) out.phone = phone;
     if (t.noiseDb != null) {
       RUN.res.noise.db = t.noiseDb; RUN.res.noise.state = 'done';
       out.noiseDb = +t.noiseDb.toFixed(1);
@@ -289,7 +426,7 @@
   // ---------- results: problems and graphs from the real takes ----------
   const TAKES = {};
   function showAnalysis(fs) {
-    ANA = ANALYSIS.run(TAKES, fs);
+    ANA = ANALYSIS.run(TAKES, fs, micOpts());
     ISSUES.length = 0;
     ANA.issues.forEach(it => ISSUES.push(it));
     S.openIssue = null; S.dIssue = null;
@@ -308,7 +445,7 @@
 
   // ---------- Equalizer APO: switching it on for the speaker, writing the correction ----------
   const EAPO = { st: {}, applied: undefined, seen: false, asked: new Set() };
-  const realTune = () => real() && ANA && devId[S.out] && devId[S.inp] && chIndex() >= 0;
+  const realTune = () => ANA && devId[S.out] && (phoneMic() ? PH.connected : devId[S.inp] && chIndex() >= 0);
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
   const errText = (e) => String(e && e.message || e).replace(/^denied: /, '');
   const EAPO_MODES = ['sfxefx', 'sfxmfx', 'lfxgfx'];   // the ways Equalizer APO can be attached, in try order
@@ -431,14 +568,23 @@
     try {
       await countdown('확인 측정까지');
       if (!live()) return null;
-      const L = await invoke('measure_start', { output: devId[S.out], input: devId[S.inp], channel: chIndex(), phases: ['noise', 'L', 'R'], level: Math.max(0, Math.min(1, S.outLvl / 100)) });
+      const phone = phoneMic();
+      if (phone) { if (!micReady()) throw new Error(PHONE_GONE); CHECK.rid = await phoneBegin(live); if (!live()) return null; }
+      const L = await invoke('measure_start', takeArgs(['noise', 'L', 'R']));
       const t0 = performance.now(), limit = L.total / L.out_rate * 1000 + 6000;
       for (;;) {
         await wait(120);
         if (!live()) return null;
         const st = await invoke('measure_status');
         if (st.error) throw new Error(st.error);
+        if (phone && !PH.connected && performance.now() - PH.seen > 4000) throw new Error(PHONE_GONE);
         TUNE.prog = Math.min(1, st.played / L.total);
+        if (st.done && phone) {
+          const got = await phoneCollect(CHECK.rid, live);
+          if (!got) return null;
+          const al = SYNC.align(got.data, got.rate, L);
+          return readTake(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), RUN.res.noise.db);
+        }
         if (st.done) {
           const buf = await invoke('measure_take'), st2 = await invoke('measure_status');
           return readTake(new Float32Array(buf), st2.offset, L, RUN.res.noise.db);
@@ -446,7 +592,10 @@
         if (st.played === 0 && performance.now() - t0 > 4000) throw new Error('스피커로 소리를 보낼 수 없어요.');
         if (performance.now() - t0 > limit) throw new Error('마이크 소리가 들어오지 않아요.');
       }
-    } finally { CHECK.on = false; invoke('measure_stop'); }
+    } finally {
+      CHECK.on = false; invoke('measure_stop');
+      if (CHECK.rid) { invoke('phone_cancel'); CHECK.rid = 0; }
+    }
   }
 
   // ---------- auto tuning: calculate, apply, check; up to three rounds ----------
@@ -489,7 +638,7 @@
       if (!t || !live()) return null;
       const takes = {};
       Object.entries(t.runs).forEach(([ph, x]) => { takes[ph] = { ir: x.ir, peak: x.peak, arrivalMs: x.delayMs }; });
-      return ANALYSIS.run(takes, t.fs);
+      return ANALYSIS.run(takes, t.fs, micOpts());
     };
     // The correction didn't change the sound: the driver needs Equalizer APO attached another way.
     // Try the other ways; then a PC restart; after that, say the device can't be used.
@@ -646,7 +795,7 @@
     return JSON.stringify(o);
   }
   function keepSetup() {
-    if (!setupLoaded || !S.out || !S.inp) return;     // only a finished pick of both devices is worth keeping
+    if (!setupLoaded || !S.out || (!S.inp && !phoneMic())) return;     // only a finished pick of both devices is worth keeping
     const j = setupJson();
     if (j !== setupSaved) { setupSaved = j; invoke('setup_save', { json: j }).catch(e => console.warn('setup', e)); }
   }
@@ -668,9 +817,10 @@
   // "새로 측정해서 만들기" with a saved device that is not plugged in now: pick the devices first
   window.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('[data-act="newprof"]');
-    if (!b || (devId[S.out] && devId[S.inp])) return;
+    if (!b || (devId[S.out] && (phoneMic() ? micReady() : devId[S.inp]))) return;
     e.stopPropagation(); e.preventDefault();
     S.newProf = true; stopLoop(); resetRun(); S.openIssue = null; S.checks = [false, false, false, false];
+    if (phoneMic() && !micReady()) S.phoneLinked = false;
     go(STEPS.indexOf(devId[S.out] ? 'input' : 'output'));
   }, true);
 

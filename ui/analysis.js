@@ -39,11 +39,12 @@ const ANALYSIS = (() => {
   }
   function DSP_pow2(n) { let p = 1; while (p < n) p <<= 1; return p; }
 
-  // level of each point compared with the band around it (half an octave to an octave and a half away)
-  function deviation(freqs, db) {
+  // level of each point compared with the band around it (half an octave to an octave and a half away);
+  // points below lo (what the mic can't hear well) are left out of the comparison
+  function deviation(freqs, db, lo = 0) {
     return freqs.map((f, i) => {
       const near = [];
-      freqs.forEach((g, j) => { const o = Math.abs(Math.log2(g / f)); if (o >= 0.5 && o <= 1.5) near.push(db[j]); });
+      freqs.forEach((g, j) => { const o = Math.abs(Math.log2(g / f)); if (o >= 0.5 && o <= 1.5 && g >= lo) near.push(db[j]); });
       return db[i] - mean(near);
     });
   }
@@ -108,9 +109,12 @@ const ANALYSIS = (() => {
 
   /**
    * takes: { L: { ir, peak, arrivalMs }, R: {...}, LR: {...} } (any may be missing), fs
+   * opts.lowHz: lowest frequency the mic hears reliably (a phone's mic falls away below about 60 Hz);
+   * nothing below it is called a problem.
    * returns everything the result and detail screens draw.
    */
-  function run(takes, fs) {
+  function run(takes, fs, opts = {}) {
+    const lowHz = Math.max(30, opts.lowHz || 30);
     const chs = ['L', 'R', 'LR'].filter(k => takes[k]);
     const fr = {}, ph = {}, irv = {};
     chs.forEach(k => { const t = takes[k]; fr[k] = DSP.response(t.ir, fs, t.peak, FREQS, { smooth: 6 }); });
@@ -141,8 +145,8 @@ const ANALYSIS = (() => {
     const issues = [];
     // peaks and dips on what both speakers do (power average of L and R, or L+R when singles are missing)
     const both = fr.L && fr.R ? FREQS.map((_, i) => 10 * Math.log10((Math.pow(10, fr.L[i] / 10) + Math.pow(10, fr.R[i] / 10)) / 2)) : fr.LR;
-    const dev = deviation(FREQS, both);
-    extremes(FREQS, dev, 1, LIMITS.peakDb, 30, 12000).slice(0, LIMITS.maxPeaks).forEach(p => {
+    const dev = deviation(FREQS, both, lowHz);
+    extremes(FREQS, dev, 1, LIMITS.peakDb, lowHz, 12000).slice(0, LIMITS.maxPeaks).forEach(p => {
       const [t, why] = peakText(p.f);
       issues.push({ kind: 'tune', t, target: ['L', 'R'], why,
         ev: `L, R 측정에서 ${fmtF(p.f)} 부근이 주변보다 약 ${r1(p.dev)} dB 높아요.`, fix: '자동 튜닝이 이 대역을 낮춰서 맞춰요.',
@@ -168,8 +172,8 @@ const ANALYSIS = (() => {
       }
     }
     // bass dips: in the single speakers (room) or only when both play (the two speakers cancel each other there)
-    const dips = extremes(FREQS, dev, -1, LIMITS.dipDb, 30, LIMITS.dipMaxHz).map(p => ({ ...p, src: 'L, R' }));
-    if (fr.LR && fr.L && fr.R) extremes(FREQS, deviation(FREQS, fr.LR), -1, LIMITS.dipDb, 30, LIMITS.dipMaxHz)
+    const dips = extremes(FREQS, dev, -1, LIMITS.dipDb, lowHz, LIMITS.dipMaxHz).map(p => ({ ...p, src: 'L, R' }));
+    if (fr.LR && fr.L && fr.R) extremes(FREQS, deviation(FREQS, fr.LR, lowHz), -1, LIMITS.dipDb, lowHz, LIMITS.dipMaxHz)
       .forEach(p => { if (dips.every(d => Math.abs(Math.log2(d.f / p.f)) > 1 / 3)) dips.push({ ...p, src: 'L+R' }); });
     dips.sort((a, b) => a.dev - b.dev);
     dips.slice(0, LIMITS.maxDips).forEach(p => {
@@ -190,7 +194,7 @@ const ANALYSIS = (() => {
     }
     // tune problems first, then physical ones (numbers on the graphs follow this order)
     issues.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'tune' ? -1 : 1));
-    return { freqs: FREQS, fr, ph, irv, irMs: 10, decay, arrival, issues, ref };
+    return { freqs: FREQS, fr, ph, irv, irMs: 10, decay, arrival, issues, ref, lowHz };
   }
 
   return { run, LIMITS, FREQS, deviation, extremes, decayTimes };

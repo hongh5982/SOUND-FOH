@@ -165,6 +165,10 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .seg.lg button { flex: 1; padding: 11px 14px; font-size: 15px; border-radius: 10px; }
 .qrwrap { background: #fff; border-radius: 20px; padding: 14px; width: 196px; }
 .qr { width: 168px; height: 168px; display: block; }
+.phnote { display: block; font-size: 13px; font-weight: 400; color: #8a8a8a; margin-top: 4px; line-height: 1.5; }
+.phwait { font-size: 15px; margin: 14px 0 4px; }
+.phurl { font-size: 13px; color: #8a8a8a; margin: 0; line-height: 1.5; word-break: break-all; }
+.phurl b { color: #ddd; font-weight: 600; }
 .rules.sm li { font-size: 16px; }
 .rules.sm { gap: 14px; }
 .btn.inline { width: auto; justify-self: start; padding: 12px 18px; font-size: 15px; border-radius: 12px; background: #2c2c2c; }
@@ -773,11 +777,12 @@ const VIEWS = {
         <div class="body">
           <div class="qrwrap">${qrSVG()}</div>
           <ol class="rules sm">
-            <li>휴대폰에서 Sound FOH 앱을 열어요</li>
-            <li>PC와 연결을 누르고 QR 코드를 찍어요</li>
-            <li>마이크 사용을 허용해요</li>
+            <li>휴대폰과 PC를 같은 Wi‑Fi에 연결해요</li>
+            <li>휴대폰 카메라로 QR 코드를 찍고 뜨는 주소를 열어요</li>
+            <li><span>‘안전하지 않은 연결’ 경고가 나오면 그대로 들어가요<small class="phnote">아이폰: 세부사항 보기 → 이 웹 사이트 방문<br>안드로이드: 고급 → 계속<br>PC에서 직접 여는 페이지라서 처음 한 번만 나와요</small></span></li>
+            <li>‘마이크 켜기’를 누르고 허용해요</li>
           </ol>
-          <button class="textbtn" data-act="link" ${S.linking ? 'disabled' : ''}>${S.linking ? '휴대폰을 찾는 중…' : 'QR을 찍은 것처럼 해 보기 (목업)'}</button>
+          ${window.phoneWait ? window.phoneWait() : `<button class="textbtn" data-act="link" ${S.linking ? 'disabled' : ''}>${S.linking ? '휴대폰을 찾는 중…' : 'QR을 찍은 것처럼 해 보기 (목업)'}</button>`}
         </div>
         ${btnNext()}`;
       return `
@@ -2131,4 +2136,5 @@ document.addEventListener('change', (e) => {
 <script src="dsp.js"></script>
 <script src="analysis.js"></script>
 <script src="tune.js"></script>
+<script src="sync.js"></script>
 <script src="bridge.js"></script>
