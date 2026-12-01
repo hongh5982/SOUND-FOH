@@ -392,6 +392,17 @@
     if (key() === 'run' && RUN.sub === 'done') go(STEPS.indexOf('check'));
   }
 
+  // the shake check: how far two responses of the same speaker differ, in dB, 200 Hz to 5 kHz.
+  // A steady level change is left out (it is not a movement), so only the shape of the difference counts.
+  const SHAKE_DB = 3;   // starting value; tune on a real PC
+  function shakeDiff(a, b, freqs) {
+    const d = [];
+    freqs.forEach((f, i) => { if (f >= 200 && f <= 5000 && isFinite(a[i]) && isFinite(b[i])) d.push(a[i] - b[i]); });
+    if (!d.length) return 0;
+    const m = d.reduce((x, y) => x + y, 0) / d.length;
+    return d.reduce((x, y) => x + Math.abs(y - m), 0) / d.length;
+  }
+
   // linear resampling when the mic runs at another sample rate than the speakers
   function resample(x, from, to) {
     const n = Math.floor(x.length * to / from), y = new Float32Array(n), k = from / to;
@@ -412,8 +423,10 @@
       const a = Math.max(0, at(nz.start + Math.round(0.25 * fs))), b = Math.min(rec.length, at(nz.start + nz.len));
       noiseDb = DSP.dbfs(DSP.rms(rec, a, b));
     }
-    const nDb = noiseDb ?? noiseFallback ?? -90, runs = {};
+    const nDb = noiseDb ?? noiseFallback ?? -90, runs = {}, runs2 = {}, seen = {};
     L.segs.filter(s => s.kind === 'sweep').forEach(s => {
+      // the first pass of a speaker goes to runs, the second pass to runs2 (for the shake check)
+      const pass = seen[s.phase] = (seen[s.phase] || 0) + 1, dst = pass === 1 ? runs : runs2;
       const tail = L.segs.find(t => t.kind === 'tail' && t.phase === s.phase);
       const a = Math.max(0, at(s.start) - margin), b = Math.min(rec.length, at(s.start + s.len + (tail ? tail.len : 0)));
       const chunk = rec.subarray(a, b);
@@ -421,12 +434,12 @@
       for (let i = 0; i < chunk.length; i++) { const v = Math.abs(chunk[i]); if (v > pk) pk = v; if (v >= 0.99) hard++; }
       const sigDb = DSP.dbfs(DSP.rms(rec, Math.max(0, at(s.start)), Math.min(rec.length, at(s.start + s.len))));
       const ir = DSP.deconvolve(chunk, sw, fs), p = DSP.peakIndex(ir, chunk.length);
-      runs[s.phase] = {
+      dst[s.phase] = {
         ir, peak: p, peakDb: DSP.dbfs(pk), clip: hard >= 3, snr: sigDb - nDb,
         delayMs: (p - (at(s.start) - a)) / fs * 1000, db: DSP.response(ir, fs, p, freqs, { smooth: 6 }),
       };
     });
-    return { fs, freqs, noiseDb, runs };
+    return { fs, freqs, noiseDb, runs, runs2 };
   }
 
   function analyse(rec, offset, L = TAKE.layout, phone = null) {
@@ -447,6 +460,15 @@
       out.runs[ph] = { peakDb: +x.peakDb.toFixed(1), clip: x.clip, snr: +x.snr.toFixed(1), delayMs: +x.delayMs.toFixed(2), db: x.db.map(v => +v.toFixed(2)) };
     });
     out.freqs = freqs.map(f => +f.toFixed(1));
+    // shake check: the same speaker measured twice should give the same response; the second pass is kept
+    // only for comparison and the first one is still the saved result
+    out.shake = {};
+    Object.keys(t.runs2 || {}).forEach(ph => {
+      if (!t.runs[ph]) return;
+      const d = shakeDiff(t.runs[ph].db, t.runs2[ph].db, freqs);
+      out.shake[ph] = +d.toFixed(2);
+      RUN.res[ph].shake = d > SHAKE_DB;
+    });
     // a re-measure only redoes some speakers: keep the last good take of the others
     Object.keys(takes).forEach(k => { TAKES[k] = takes[k]; });
     showAnalysis(fs);
