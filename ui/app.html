@@ -90,7 +90,7 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .lvl i.clip { background: var(--bad); } .lvl i.high { background: var(--warn); }
 .lvlrow { display: flex; justify-content: space-between; font-size: 14px; color: var(--sub); }
 .st { font-weight: 700; color: #fff; }
-.st.clip { color: var(--bad); } .st.high { color: var(--warn); }
+.st.clip { color: var(--bad); } .st.ok { color: var(--ok); } .st.high { color: var(--warn); }
 
 /* Check */
 .badge { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font-size: 28px; font-weight: 800; margin-bottom: 18px; }
@@ -555,6 +555,8 @@ function closeMeas() {
   go(STEPS.indexOf(back));
 }
 // ---------- main menu: music EQ (mock, nothing is applied to the system) ----------
+// 10 bands: the familiar graphic-EQ count, and still easy to read. Equalizer APO runs dozens of filters
+// with almost no CPU, so performance is not the limit (decided 2026-12-01).
 const EQ_MAX = 10, FS = 48000;
 const HUES = [0, 30, 55, 120, 210, 240, 275, 90, 180, 320]; // rainbow: red, orange, yellow, green, blue, indigo, violet, then in-betweens
 const bandCol = (i) => `hsl(${HUES[i % HUES.length]} ${HUES[i % HUES.length] === 240 ? 75 : 85}% ${HUES[i % HUES.length] === 240 ? 68 : 60}%)`;
@@ -617,6 +619,12 @@ function ensureProf() {
   PROF.push({ name: '책상 스피커', date: '2026. 11. 12.', dev: '스피커 (Realtek High Definition Audio)', cur: false });
 }
 const curProf = () => PROF.find(p => p.cur);
+// the speaker Windows plays through now, when it isn't the one the current profile was measured on
+function otherSpeaker() {
+  const p = curProf(), o = OUTPUTS.find(x => x.def);
+  if (!p || !p.dev || !o) return null;
+  return p.dev === o.name || p.dev.startsWith(o.name + ' (') ? null : o;
+}
 
 function startTune(retry) {
   stopLoop(); resetTune(); if (retry) TUNE.retried = true; TUNE.t0 = performance.now(); render(); loop(tuneTick);
@@ -704,7 +712,8 @@ function qrSVG() {
 }
 
 // too little signal: low peak, or the sweep barely rises above the room noise
-const isQuiet = (k) => RUN.res[k].peak < -40 || (RUN.res[k].snr != null && RUN.res[k].snr < 20);
+// a phone's mic always comes in quiet, so for a phone only the rise above the room noise counts
+const isQuiet = (k) => (S.type !== 'phone' && RUN.res[k].peak < -40) || (RUN.res[k].snr != null && RUN.res[k].snr < 20);
 function evaluate() {
   const r = RUN.res;
   if (!SWEEPS.every(k => r[k].state === 'done') || r.noise.db === null) return { items: [], problems: [], ready: false };
@@ -812,7 +821,7 @@ const VIEWS = {
 
   level: () => `
     <h1>측정 소리 크기를<br>맞춰 주세요</h1>
-    <p class="sub">평소 음악보다 조금 크게 들릴 때 멈추세요.</p>
+    <p class="sub">대화 소리보다 조금 크게 들리면 충분해요.</p>
     <div class="body">
       <button class="btn ${S.lvlOn ? '' : 'primary'}" data-act="lvl">${S.lvlOn ? '테스트 신호 멈추기' : '테스트 신호 재생'}</button>
       <div class="now">
@@ -998,6 +1007,7 @@ const VIEWS = {
       <button class="tool" data-act="meas" ${curProf() && curProf().meas ? '' : `disabled title="${curProf() ? '다시 측정하면 볼 수 있어요' : '프로필이 없어요'}"`}>측정 결과</button>
       <button class="tool" data-act="profiles">프로필</button>
       <button class="switch" role="switch" aria-checked="${EQ.corr && !!curProf()}" data-act="corr" aria-label="스피커 보정 켜기" ${curProf() ? '' : 'disabled'}><i></i></button></div>
+    ${otherSpeaker() ? `<div class="remeasure"><span>스피커가 바뀌었어요. 다시 측정하면 더 정확해요</span><button class="btn inline" data-act="newprof" data-speaker="${otherSpeaker().id}">다시 측정</button></div>` : ''}
     <h1 class="eqh">음악 EQ</h1>
     <div class="body">
       <div class="eqgraph"><svg id="eqsvg" role="img" aria-label="EQ 그래프. 점을 끌어 주파수와 볼륨을 바꿀 수 있어요">${eqSvgInner()}</svg></div>
@@ -1069,7 +1079,7 @@ const VIEWS = {
       </div>`).join('');
     return `
     <h1>프로필</h1>
-    <p class="sub">측정하고 튜닝한 결과가 저장돼 있어요.</p>
+    <p class="sub">측정하고 튜닝한 결과가 저장돼 있어요. 스피커나 자리를 옮겼다면 다시 측정해 주세요.</p>
     <div class="body">
       ${PROF.length ? `<div class="plist">${cards}</div>` : '<div class="note">저장된 프로필이 없어요.</div>'}
       <button class="badd" data-act="newprof">＋ 새로 측정해서 만들기</button>
@@ -1173,7 +1183,9 @@ function startLvMeter() {
   loop(() => {
     const db = Math.min(0, -70 + S.outLvl * 0.75 + S.gain * 0.2 + (Math.random() * 2.4 - 1.2));
     const clip = db >= -1;
-    setLvl('lvLvl', db, clip ? 'clip' : '', clip ? '너무 커요, 줄여 주세요' : S.outLvl <= 0 ? '천천히 올려 보세요' : '');
+    const rise = db + 58;   // the mock room noise sits near -58 dB
+    setLvl('lvLvl', db, clip ? 'clip' : rise >= 35 ? 'ok' : '', clip ? '너무 커요, 줄여 주세요' : S.outLvl <= 0 ? '천천히 올려 보세요'
+      : rise >= 35 ? '충분해요, 더 올리지 않아도 돼요' : rise >= 20 ? '측정할 수 있어요' : '출력 레벨을 조금 올려 주세요');
   });
 }
 const gs = (x, m, s) => Math.exp(-(((x - m) / s) ** 2));
@@ -1362,7 +1374,7 @@ document.addEventListener('click', (e) => {
   if (d.act === 'prdel') { S.prDel = +d.i; S.prRen = null; return render(); }
   if (d.act === 'prdelno') { S.prDel = null; return render(); }
   if (d.act === 'prdelok') { PROF.splice(+d.i, 1); S.prDel = null; if (curProf()) S.profName = curProf().name; return render(); }
-  if (d.act === 'newprof') { S.newProf = true; stopLoop(); resetRun(); S.openIssue = null; S.checks = [false, false, false, false]; return go(STEPS.indexOf('place')); }
+  if (d.act === 'newprof') { if (d.speaker) S.out = d.speaker; S.newProf = true; stopLoop(); resetRun(); S.openIssue = null; S.checks = [false, false, false, false]; return go(STEPS.indexOf('place')); }
   if (d.act === 'psren') { EQ.psRen = true; EQ.saving = false; EQ.msg = ''; EQ.delAsk = false; render(); const i = $('#psName'); if (i) { i.focus(); i.select(); } return; }
   if (d.act === 'psdel') { EQ.delAsk = true; EQ.psRen = false; EQ.saving = false; return render(); }
   if (d.act === 'psdelno') { EQ.delAsk = false; return render(); }

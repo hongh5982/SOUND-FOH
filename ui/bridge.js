@@ -7,6 +7,7 @@
   const devId = {};          // screen id -> engine id
   let tone = null;           // running test signal: 'alt' | 'both' | null
   let meterOn = null, polling = false;
+  let noiseDb = null, quietSince = 0;   // room noise the mic hears, see meters
   const TAKE = { on: false, layout: null, played: 0, done: false, err: null, meter: -120, t0: 0, busy: false, finishing: false };
 
   const LOOPBACK = /stereo ?mix|스테레오 ?믹스|what ?u ?hear|loopback|wave ?out|루프백/i;
@@ -28,7 +29,7 @@
       OUTPUTS.length = 0; INPUTS.length = 0;
       list.outputs.forEach((d, i) => {
         const id = 'o' + i; devId[id] = d.id;
-        OUTPUTS.push({ id, name: d.name, sub: `${d.channels}채널 · ${d.sample_rate / 1000} kHz${d.is_default ? ' · 기본' : ''}` });
+        OUTPUTS.push({ id, name: d.name, def: !!d.is_default, sub: `${d.channels}채널 · ${d.sample_rate / 1000} kHz${d.is_default ? ' · 기본' : ''}` });
       });
       // loopback inputs ("스테레오 믹스") hear the speakers directly, not the room, so they can't measure anything
       list.inputs.filter(d => !LOOPBACK.test(d.name)).forEach((d, i) => {
@@ -64,6 +65,7 @@
       : devId[S.inp] && ch >= 0 ? `${S.inp}:${ch}` : null;
     if (wantMeter !== meterOn) {
       const was = meterOn;
+      if (wantMeter) noiseDb = null;   // another mic hears another room noise
       meterOn = wantMeter;
       if (!wantMeter) { if (was !== 'phone') invoke('meter_stop'); }
       else if (wantMeter === 'phone') { if (was) invoke('meter_stop'); }
@@ -95,6 +97,20 @@
   }
 
   // ---------- meters ----------
+  // Room noise is learned while no test sound plays (input screen, or the level screen before
+  // "테스트 신호 재생"). The level screen then judges the mic by how far the sound rises above it.
+  const ENOUGH_DB = 35, LOW_DB = 20;   // the measurement itself passes at 20 dB above the noise
+  function learnNoise(peak) {
+    if (tone) { quietSince = 0; return; }
+    const now = Date.now();
+    if (!quietSince) quietSince = now;
+    if (now - quietSince < 500 || peak <= -119) return;   // let the speaker's tail die out first
+    noiseDb = noiseDb == null ? peak : noiseDb * 0.9 + peak * 0.1;
+  }
+  // a phone's mic comes in much quieter than a wired one and its gain can't be changed,
+  // so its bar is lifted until the room noise shows near the bottom (display only)
+  const showBoost = (id) => meterOn === 'phone' ? (noiseDb == null ? 0 : Math.max(0, Math.min(30, -50 - noiseDb)))
+    : id === 'inLvl' ? S.gain || 0 : 0;
   function meterLoop(id, label) {
     let shown = -120;
     loop(async () => {
@@ -102,9 +118,11 @@
       polling = true;
       try {
         const peak = await invoke(meterOn === 'phone' ? 'phone_level' : 'meter_level');   // dBFS since the last poll
-        const db = Math.min(0, peak + (id === 'inLvl' ? S.gain || 0 : 0));
+        const live = meterOn !== 'phone' || PH.connected;
+        if (live) learnNoise(peak);
+        const db = Math.min(0, peak + showBoost(id));
         shown = Math.max(db, shown - 2.5);          // fast up, slow down
-        if (meterOn === 'phone' && !PH.connected) setLvl(id, -120, '', '휴대폰 연결이 끊겼어요');
+        if (!live) setLvl(id, -120, '', '휴대폰 연결이 끊겼어요');
         else setLvl(id, shown, ...label(shown, peak));
       } catch (e) { note(String(e)); }
       polling = false;
@@ -113,11 +131,20 @@
   startInMeter = function () {
     if (phoneMic() ? !S.phoneLinked : !S.ch) return;
     sync();
-    meterLoop('inLvl', (db, peak) => peak >= -1 ? ['clip', '너무 커요'] : db < -60 ? ['', '소리가 거의 없어요'] : ['', `${Math.round(db)} dB`]);
+    meterLoop('inLvl', (db, peak) => peak >= -1 ? ['clip', '너무 커요']
+      : phoneMic() ? ['', '방 소음']
+      : db < -60 ? ['', '소리가 거의 없어요'] : ['', `${Math.round(db)} dB`]);
   };
   startLvMeter = function () {
     sync();
-    meterLoop('lvLvl', (db, peak) => peak >= -1 ? ['clip', '너무 커요, 줄여 주세요'] : S.outLvl <= 0 ? ['', '천천히 올려 보세요'] : db < -45 ? ['', '마이크에 소리가 작게 들어와요'] : ['', `${Math.round(db)} dB`]);
+    meterLoop('lvLvl', (db, peak) => {
+      if (peak >= -1) return ['clip', '너무 커요, 줄여 주세요'];
+      if (!tone || S.outLvl <= 0) return ['', '천천히 올려 보세요'];
+      if (noiseDb == null) return !phoneMic() && db < -45 ? ['', '출력 레벨을 조금 올려 주세요'] : ['', `${Math.round(db)} dB`];
+      const rise = peak - noiseDb;
+      return rise >= ENOUGH_DB ? ['ok', '충분해요, 더 올리지 않아도 돼요']
+        : rise >= LOW_DB ? ['', '측정할 수 있어요'] : ['', '출력 레벨을 조금 올려 주세요'];
+    });
   };
 
   // sliders change the running signal right away
@@ -838,7 +865,11 @@
 
   // ---------- small things ----------
   // pick up devices plugged in while the app is open
-  window.addEventListener('focus', () => { if (['output', 'input'].includes(key())) loadDevices(); });
+  window.addEventListener('focus', () => {
+    if (['output', 'input'].includes(key())) loadDevices();
+    // the main menu says when Windows now plays through another speaker than the profile's
+    else if (key() === 'menu') loadDevices().then(() => { if (key() === 'menu') render(); });
+  });
 
   // in the app, the sample-data bar is only for screens that are not real yet
   const baseMock = renderMock;
