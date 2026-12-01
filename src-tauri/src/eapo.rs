@@ -91,6 +91,14 @@ pub fn exclusive_allowed(_device: &str) -> Option<bool> {
     None
 }
 #[cfg(not(windows))]
+pub fn exclusive_off(_device: &str) -> Result<Option<bool>, String> {
+    Err("Windows에서만 쓸 수 있어요".into())
+}
+#[cfg(not(windows))]
+pub fn open_sound_panel() -> Result<(), String> {
+    Err("Windows에서만 쓸 수 있어요".into())
+}
+#[cfg(not(windows))]
 pub fn write_correction(_text: &str) -> Result<(), String> {
     Err("Windows에서만 쓸 수 있어요".into())
 }
@@ -117,6 +125,8 @@ mod win {
     const DEFAULT_MODE: &str = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}";
     const FX_TITLE: &str = "{b725f130-47ef-101a-a5f1-02608c9eebac},10";
     const DISABLE_ENH: &str = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";
+    // "Allow applications to take exclusive control": 1 on, 0 off
+    const P_EXCLUSIVE: &str = "{b3f8fa53-0004-438e-9003-51a46e139bfc},3";
     const P_CONNECTION: &str = "{a45c254e-df1c-4efd-8020-67d146a850e0},2";
     const P_DEVICE: &str = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6";
     const P_COMBINED: &str = "{b3f8fa53-0004-438e-9003-51a46e139bfc},41";
@@ -181,7 +191,6 @@ mod win {
     /// "Allow applications to take exclusive control" for the output. True means an app can take the
     /// device in exclusive mode, which skips Equalizer APO. None when the endpoint or value is not found.
     pub fn exclusive_allowed(device: &str) -> Option<bool> {
-        const P_EXCLUSIVE: &str = "{b3f8fa53-0004-438e-9003-51a46e139bfc},3";
         let guid = find_endpoint(device)?;
         let props = read(&format!(r"{RENDER}\{guid}\Properties"))?;
         let v: u32 = props.get_value(P_EXCLUSIVE).ok()?;
@@ -267,6 +276,28 @@ mod win {
         Ok(status(device))
     }
 
+    /// Turns "Allow applications to take exclusive control" off for the speaker (asks Windows for
+    /// administrator rights once), then reads the setting again.
+    pub fn exclusive_off(device: &str) -> Result<Option<bool>, String> {
+        let guid = find_endpoint(device_name(device)).ok_or("이 스피커를 Windows 오디오 장치에서 찾지 못했어요")?;
+        let result = std::env::temp_dir().join(format!("soundfoh-helper-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&result);
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let args = format!("--eapo-helper exclusive-off {guid} \"{}\"", result.display());
+        let code = run_elevated(&exe.to_string_lossy(), &args)?;
+        let msg = std::fs::read_to_string(&result).unwrap_or_default();
+        let _ = std::fs::remove_file(&result);
+        if code != 0 {
+            return Err(if msg.is_empty() { format!("설정을 바꾸지 못했어요 (코드 {code})") } else { msg });
+        }
+        Ok(exclusive_allowed(device))
+    }
+
+    /// Opens Windows' Sound window on the playback tab.
+    pub fn open_sound_panel() -> Result<(), String> {
+        Command::new("control.exe").args(["mmsys.cpl,,0"]).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+
     fn run_elevated(exe: &str, args: &str) -> Result<u32, String> {
         use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, WAIT_OBJECT_0};
         use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
@@ -315,6 +346,7 @@ mod win {
         let mode = args.get(5).map(String::as_str).unwrap_or("auto");
         let r = match (args.get(2).map(String::as_str), args.get(3)) {
             (Some("enable"), Some(guid)) => helper_enable(guid, mode),
+            (Some("exclusive-off"), Some(guid)) => helper_exclusive_off(guid),
             _ => Err("bad arguments".into()),
         };
         if let (Err(e), Some(p)) = (&r, &out) {
@@ -351,6 +383,26 @@ mod win {
         let fx = open_fx(guid)?;
         let _ = fx.delete_value(DISABLE_ENH);
         prepare_config()?;
+        restart_audio();
+        Ok(())
+    }
+
+    fn helper_exclusive_off(guid: &str) -> Result<(), String> {
+        if !guid.starts_with('{') || guid.contains('\\') {
+            return Err("bad device".into());
+        }
+        let path = format!(r"{RENDER}\{guid}\Properties");
+        let flags = KEY_ALL_ACCESS | KEY_WOW64_64KEY;
+        let props = match hklm().open_subkey_with_flags(&path, flags) {
+            Ok(k) => k,
+            Err(_) => {
+                take_ownership(&path);
+                make_writable(&path);
+                hklm().open_subkey_with_flags(&path, flags).map_err(|e| format!("장치 설정을 바꿀 수 없어요: {e}"))?
+            }
+        };
+        props.set_value(P_EXCLUSIVE, &0u32).map_err(|e| format!("장치 설정을 바꿀 수 없어요: {e}"))?;
+        // Windows reads the setting when the audio service starts
         restart_audio();
         Ok(())
     }

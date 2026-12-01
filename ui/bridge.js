@@ -502,10 +502,7 @@
     e.stopPropagation(); e.preventDefault();
     b.disabled = true;
     invoke('tone_stop'); tone = null; S.tone = false;
-    // exclusive mode lets an app skip the correction, so say so when it is allowed for this output
-    const exclusive = await invoke('exclusive_allowed', { device: dev }).catch(() => null);
-    const exText = exclusive ? ' 독점 모드 앱을 쓰면 Sound FOH 보정이 빠질 수 있어요. 이 설정을 끄면 보정이 적용돼요.' : '';
-    note('스피커 보정을 준비하고 있어요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.' + exText);
+    note('스피커 보정을 준비하고 있어요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.');
     let fresh = false;
     try { fresh = !(await eapoStatus(dev)).enabled; await ensureEapo(dev); } catch (err) { console.warn('eapo', err); }
     EAPO.asked.add(dev); if (devId[S.out]) EAPO.asked.add(devId[S.out]);
@@ -513,6 +510,83 @@
     // a speaker switched on for the first time needs a PC restart before the correction is heard
     if (fresh && EAPO.st[dev]?.enabled) { await invoke('restart_mark').catch(() => {}); return restartLock(); }
     passNext = true; try { (document.querySelector('[data-act="next"]') || b).click(); } finally { passNext = false; }
+  }, true);
+
+  // ---------- exclusive mode: a music app that takes the output alone skips the correction ----------
+  const EXCL = {};   // engine id -> true (allowed) | false (off) | null (can't tell)
+  const XS = { busy: false, err: '', off: new Set(), asking: new Set() };
+  async function exclCheck(dev) {
+    if (!dev || XS.asking.has(dev)) return;
+    XS.asking.add(dev);
+    const v = await invoke('exclusive_allowed', { device: dev }).catch(() => null);
+    XS.asking.delete(dev);
+    const changed = EXCL[dev] !== v;
+    EXCL[dev] = v;
+    if (changed && devId[S.out] === dev && ['output', 'settings'].includes(key())) render();
+  }
+  function exclState() {
+    const dev = devId[S.out];
+    if (!dev) return undefined;
+    if (!(dev in EXCL)) { exclCheck(dev); return undefined; }
+    return EXCL[dev];
+  }
+  // when turning it off by itself fails: the same switch in Windows' Sound window
+  function exclManual() {
+    const name = esc(OUTPUTS.find(o => o.id === S.out)?.name || '이 장치');
+    return `<p class="xerr">${esc(XS.err)} 아래 순서대로 직접 꺼 주세요.</p>
+      <ol class="rules sm">
+        <li>‘Windows 소리 설정 열기’를 눌러요</li>
+        <li>재생 탭에서 ‘${name}’을 두 번 클릭해요</li>
+        <li>고급 탭에서 ‘응용 프로그램이 이 장치를 단독 모드로 사용 가능’ 체크를 끄고 ‘확인’을 눌러요</li>
+      </ol>
+      <button class="btn inline" data-act="soundpanel">Windows 소리 설정 열기</button>`;
+  }
+  const exclBtn = (label) => `<button class="btn inline" data-act="excloff" ${XS.busy ? 'disabled' : ''}>${XS.busy ? '끄는 중… Windows가 물어보면 ‘예’' : label}</button>`;
+  // output screen: under the volume, only when it matters
+  window.exclBox = function () {
+    const v = exclState();
+    if (v === false) return XS.off.has(devId[S.out]) ? '<div class="excl ok"><p>독점 모드가 꺼져 있어요 ✓</p></div>' : '';
+    if (v !== true) return '';
+    return `<div class="excl">
+      <p><b>독점 모드가 켜져 있어요</b>일부 음악 앱이 이 모드로 소리를 내면 Sound FOH 보정이 빠져요.</p>
+      ${exclBtn('독점 모드 끄기')}
+      ${XS.err ? exclManual() : ''}
+    </div>`;
+  };
+  // settings: the real state, with the same button
+  window.exclRow = function () {
+    const v = exclState();
+    const val = v === true ? '<span class="stat warn"><i></i>켜져 있음</span>' : v === false ? '<span class="stat ok"><i></i>꺼져 있음</span>' : '확인할 수 없음';
+    const row = `<div class="srow"><span class="t">독점 모드</span><span class="v">${val}</span>${v === true && !XS.busy ? '<button class="tool" data-act="excloff">끄기</button>' : ''}</div>`;
+    const more = v === true ? `<div class="excl"><p>켜져 있으면 일부 음악 앱에서 보정이 빠져요.</p>${XS.busy ? exclBtn('') : ''}${XS.err ? exclManual() : ''}</div>` : '';
+    return row + more + '<p class="snote">ASIO로 소리를 내는 앱에는 EQ가 적용되지 않아요.</p>';
+  };
+  window.addEventListener('click', async (e) => {
+    const b = e.target.closest && e.target.closest('[data-act="excloff"],[data-act="soundpanel"]');
+    if (!b) return;
+    const dev = devId[S.out];
+    if (!dev) return;
+    if (b.dataset.act === 'soundpanel') { invoke('sound_panel').catch(err => { console.warn('sound panel', err); }); return; }
+    if (XS.busy) return;
+    XS.busy = true; XS.err = '';
+    tone = null; S.tone = false;
+    render();
+    const name = OUTPUTS.find(o => o.id === S.out)?.name;
+    let v = null;
+    try { v = await invoke('exclusive_off', { device: dev }); }
+    catch (err) { XS.err = String(err) === 'cancelled' ? 'Windows에서 허락하지 않아서 끄지 못했어요.' : '자동으로 끄지 못했어요.'; console.warn('exclusive', err); }
+    XS.busy = false;
+    // the audio service restarted: read the devices again and keep the same speaker picked
+    await loadDevices();
+    const again = OUTPUTS.find(o => o.name === name); if (again) S.out = again.id;
+    const now = devId[S.out];
+    if (now) {
+      if (v === null) v = await invoke('exclusive_allowed', { device: now }).catch(() => null);
+      EXCL[now] = v;
+      if (v === false) { XS.off.add(now); XS.err = ''; }
+      else if (!XS.err) XS.err = '설정이 바뀌지 않았어요.';
+    }
+    render();
   }, true);
 
   // ---------- restart lock: nothing moves on until the PC has restarted ----------
@@ -838,7 +912,11 @@
 
   // ---------- small things ----------
   // pick up devices plugged in while the app is open
-  window.addEventListener('focus', () => { if (['output', 'input'].includes(key())) loadDevices(); });
+  window.addEventListener('focus', () => {
+    if (['output', 'input'].includes(key())) loadDevices();
+    // the exclusive-mode switch may have been changed in Windows' Sound window meanwhile
+    if (['output', 'settings'].includes(key()) && devId[S.out] && !XS.busy) exclCheck(devId[S.out]).then(() => { if (EXCL[devId[S.out]] === false) { XS.err = ''; XS.off.add(devId[S.out]); render(); } });
+  });
 
   // in the app, the sample-data bar is only for screens that are not real yet
   const baseMock = renderMock;

@@ -140,6 +140,21 @@ async fn exclusive_allowed(device: String) -> Option<bool> {
     eapo::exclusive_allowed(&device)
 }
 
+/// Turns exclusive mode off for the output. Windows asks for administrator rights once.
+#[tauri::command]
+async fn exclusive_off(ctl: State<'_, AudioCtl>, device: String) -> Result<Option<bool>, String> {
+    ctl.tone_stop();
+    ctl.meter_stop();
+    ctl.measure_stop();
+    eapo::exclusive_off(&device)
+}
+
+/// Opens Windows' Sound window, for turning exclusive mode off by hand.
+#[tauri::command]
+async fn sound_panel() -> Result<(), String> {
+    eapo::open_sound_panel()
+}
+
 /// Replaces Sound FOH's correction (soundfoh.txt). An empty text means no correction.
 #[tauri::command]
 async fn eapo_write(text: String) -> Result<(), String> {
@@ -296,6 +311,8 @@ pub fn run() {
             eapo_enable,
             eapo_write,
             exclusive_allowed,
+            exclusive_off,
+            sound_panel,
             profiles_load,
             profiles_save,
             eq_load,

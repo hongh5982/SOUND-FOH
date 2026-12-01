@@ -317,6 +317,12 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .stat i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .stat.ok { color: var(--ok); } .stat.warn { color: var(--warn); }
 .snote { margin: 0; padding: 0 14px 12px; color: var(--sub); font-size: 14px; }
+.excl { background: var(--surface); border-radius: 20px; padding: 18px 20px; display: grid; gap: 14px; }
+.excl p { margin: 0; color: var(--sub); font-size: 15px; line-height: 1.5; }
+.excl p b { display: block; color: var(--warn); font-size: 16px; margin-bottom: 2px; }
+.excl.ok p { color: var(--ok); font-weight: 700; }
+.excl .xerr { color: var(--bad); }
+.sgroup .excl { background: none; padding: 0 14px 14px; }
 .sdet { padding: 0 14px; } .sdet summary { cursor: pointer; font-weight: 700; padding: 14px 0; list-style: none; display: flex; justify-content: space-between; }
 .sdet summary::-webkit-details-marker { display: none; }
 .sdet summary::after { content: '›'; color: var(--sub); font-size: 20px; line-height: 1; transition: transform .2s; }
@@ -767,6 +773,7 @@ const VIEWS = {
         <div class="fader"><input type="range" id="outVol" min="0" max="100" value="${S.outVol}" aria-label="출력 볼륨"><span class="readout" id="outVolR">${S.outVol}%</span></div>
         <button class="btn inline ${S.tone ? 'on' : ''}" data-act="tone">${S.tone ? '테스트 음 멈추기' : '테스트 음 듣기'}</button>
       </div>` : ''}
+      ${S.out && window.exclBox ? window.exclBox() : ''}
     </div>
     ${btnNext()}`,
 
@@ -1038,7 +1045,7 @@ const VIEWS = {
       </div></section>
       <section><h2 class="sh">EQ 적용 상태</h2><div class="sgroup">
         ${row('시스템 EQ', '<span class="stat ok"><i></i>시스템에 적용 중</span>')}
-        <p class="snote">ASIO나 독점 모드로 소리를 내는 앱에는 EQ가 적용되지 않을 수 있어요.</p>
+        ${window.exclRow ? window.exclRow() : '<p class="snote">ASIO나 독점 모드로 소리를 내는 앱에는 EQ가 적용되지 않을 수 있어요.</p>'}
       </div></section>
       <section><h2 class="sh">일반</h2><div class="sgroup">
         ${row('Windows 시작 시 자동 실행', '', `<button class="switch" role="switch" aria-checked="${!!S.autostart}" data-act="autostart" aria-label="Windows 시작 시 자동 실행"><i></i></button>`)}
