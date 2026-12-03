@@ -1090,6 +1090,7 @@ const VIEWS = {
       ${phys.length ? `<section class="grp"><h2 class="grp-h"><span class="tag warn">직접 바꿔야 해요</span><span class="cnt">${phys.length}</span></h2>
         <div class="issues">${phys.map(([it, i]) => card(it, i)).join('')}</div>
         <div class="remeasure"><span>바꾼 뒤에는 다시 측정해야 해요</span><button class="btn inline" data-act="remeasure">바꾸고 다시 측정하기</button></div></section>` : ''}
+      ${ANA && ANA.mic ? `<p class="hint">마이크 보정: ${esc(ANA.mic)} 적용</p>` : ''}
     </div>
     <div class="actions">
       <button class="btn primary" data-act="tune">자동 튜닝 시작하기</button>
@@ -2294,6 +2295,7 @@ document.addEventListener('change', (e) => {
 <script>render();</script>
 <script src="chrome.js"></script>
 <script src="dsp.js"></script>
+<script src="mic-curves.js"></script>
 <script src="analysis.js"></script>
 <script src="tune.js"></script>
 <script src="sync.js"></script>

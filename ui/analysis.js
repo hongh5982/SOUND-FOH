@@ -107,17 +107,49 @@ const ANALYSIS = (() => {
     return [`${fmtF(f)} 근처 고음이 강해요`, '스피커의 고음 특성이나 마이크 방향 때문일 수 있어요.'];
   }
 
+  // ---- microphone correction: the mic's own response (from its maker's graph) is taken off the measurement ----
+  const MIC_MAX_DB = 10;      // one frequency is never corrected by more than this
+  const MIC_TAPER_HZ = 8000;  // above this the correction fades to half by 20 kHz when the graph is jagged up there (> 6 dB)
+  /** mic = { curve: [firstIndex, values], name }: values on a 20 Hz * 2^(i/12) grid. Returns per-frequency dB to subtract, or null. */
+  function micCorrection(mic) {
+    if (!mic || !mic.curve) return null;
+    const i0 = mic.curve[0], v = mic.curve[1], n = v.length;
+    if (n < 2) return null;
+    const at = (f) => {
+      const x = 12 * Math.log2(f / 20) - i0;
+      if (x < -1e-6 || x > n - 1 + 1e-6) return null;
+      const j = Math.min(n - 2, Math.max(0, Math.floor(x))), t = Math.min(1, Math.max(0, x - j));
+      return v[j] * (1 - t) + v[j + 1] * t;
+    };
+    const hiVals = v.filter((_, i) => 20 * Math.pow(2, (i0 + i) / 12) >= MIC_TAPER_HZ);
+    const jagged = hiVals.length > 3 && Math.max(...hiVals) - Math.min(...hiVals) > 6;
+    const corr = FREQS.map(f => {
+      const c = at(f); if (c == null) return 0;
+      const w = jagged && f > MIC_TAPER_HZ ? 1 - 0.5 * Math.log2(f / MIC_TAPER_HZ) / Math.log2(20000 / MIC_TAPER_HZ) : 1;
+      return Math.max(-MIC_MAX_DB, Math.min(MIC_MAX_DB, c * w));
+    });
+    return { corr, lo: 20 * Math.pow(2, i0 / 12), hi: 20 * Math.pow(2, (i0 + n - 1) / 12), name: mic.name || '' };
+  }
+
   /**
    * takes: { L: { ir, peak, arrivalMs }, R: {...}, LR: {...} } (any may be missing), fs
    * opts.lowHz: lowest frequency the mic hears reliably (a phone's mic falls away below about 60 Hz);
    * nothing below it is called a problem.
+   * opts.mic: { curve, name } the microphone's response, taken off the result (see micCorrection); frequencies the
+   * graph does not cover are left alone and, at the ends, not tuned.
    * returns everything the result and detail screens draw.
    */
   function run(takes, fs, opts = {}) {
-    const lowHz = Math.max(30, opts.lowHz || 30);
+    const mc = micCorrection(opts.mic);
+    const lowHz = Math.max(30, opts.lowHz || 30, mc ? mc.lo : 0);
+    const hiHz = mc && mc.hi < 19000 ? mc.hi : 0;   // the graph stops here: no correction above it
     const chs = ['L', 'R', 'LR'].filter(k => takes[k]);
     const fr = {}, ph = {}, irv = {};
-    chs.forEach(k => { const t = takes[k]; fr[k] = DSP.response(t.ir, fs, t.peak, FREQS, { smooth: 6 }); });
+    chs.forEach(k => {
+      const t = takes[k];
+      fr[k] = DSP.response(t.ir, fs, t.peak, FREQS, { smooth: 6 });
+      if (mc) fr[k] = fr[k].map((v, i) => v - mc.corr[i]);   // the mic's own response is not the room's
+    });
 
     // put the two single speakers around 0 dB (200 Hz–2 kHz)
     const refs = ['L', 'R'].filter(k => fr[k]).map(k => mean(between(FREQS, fr[k], 200, 2000)));
@@ -146,7 +178,7 @@ const ANALYSIS = (() => {
     // peaks and dips on what both speakers do (power average of L and R, or L+R when singles are missing)
     const both = fr.L && fr.R ? FREQS.map((_, i) => 10 * Math.log10((Math.pow(10, fr.L[i] / 10) + Math.pow(10, fr.R[i] / 10)) / 2)) : fr.LR;
     const dev = deviation(FREQS, both, lowHz);
-    extremes(FREQS, dev, 1, LIMITS.peakDb, lowHz, 12000).slice(0, LIMITS.maxPeaks).forEach(p => {
+    extremes(FREQS, dev, 1, LIMITS.peakDb, lowHz, hiHz ? Math.min(12000, hiHz) : 12000).slice(0, LIMITS.maxPeaks).forEach(p => {
       const [t, why] = peakText(p.f);
       issues.push({ kind: 'tune', t, target: ['L', 'R'], why,
         ev: `L, R 측정에서 ${fmtF(p.f)} 부근이 주변보다 약 ${r1(p.dev)} dB 높아요.`, fix: '자동 튜닝이 이 대역을 낮춰서 맞춰요.',
@@ -194,9 +226,9 @@ const ANALYSIS = (() => {
     }
     // tune problems first, then physical ones (numbers on the graphs follow this order)
     issues.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'tune' ? -1 : 1));
-    return { freqs: FREQS, fr, ph, irv, irMs: 10, decay, arrival, issues, ref, lowHz };
+    return { freqs: FREQS, fr, ph, irv, irMs: 10, decay, arrival, issues, ref, lowHz, hiHz, mic: mc ? mc.name : '' };
   }
 
-  return { run, LIMITS, FREQS, deviation, extremes, decayTimes };
+  return { run, LIMITS, FREQS, deviation, extremes, decayTimes, micCorrection };
 })();
 if (typeof module !== 'undefined') module.exports = ANALYSIS;

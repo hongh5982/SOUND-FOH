@@ -130,7 +130,14 @@
   const PH = { link: null, err: '', connected: false, state: '', perr: '', seen: 0, busy: false, starting: null, net: null, waitSince: 0 };
   // a phone's mic hears little below about 60 Hz, so that range is left out of the problems and the tuning
   const PHONE_LOW_HZ = 60;
-  const micOpts = () => (phoneMic() ? { lowHz: PHONE_LOW_HZ } : {});
+  // the chosen mic's own response (ui/mic-curves.js), taken off the measurement; none for 'other' or a model without a graph
+  const micCurve = () => {
+    const M = window.MIC_CURVES;
+    if (!M || S.type === 'other' || !S.model) return null;
+    const id = M.map[`${S.modelBrand}|${S.model}`];
+    return id && M.curves[id] ? { curve: M.curves[id], name: `${S.modelBrand} ${S.model}` } : null;
+  };
+  const micOpts = () => Object.assign(phoneMic() ? { lowHz: PHONE_LOW_HZ } : {}, { mic: micCurve() });
   const PHONE_GONE = '휴대폰과 연결이 끊겼어요. 휴대폰의 Sound FOH 화면이 켜져 있는지, PC와 같은 Wi‑Fi인지 확인해 주세요.';
   // opens the phone page on the PC (once) and gets the address for the QR code
   function phoneOpen(fresh) {
@@ -472,6 +479,7 @@
     // a re-measure only redoes some speakers: keep the last good take of the others
     Object.keys(takes).forEach(k => { TAKES[k] = takes[k]; });
     showAnalysis(fs);
+    out.mic = ANA.mic || '';
     out.issues = ISSUES.map(it => ({ kind: it.kind, t: it.t, ev: it.ev }));
     out.decay = ANA.decay; out.arrival = ANA.arrival;
     invoke('save_measurement', { json: JSON.stringify(out) }).catch(() => {});
