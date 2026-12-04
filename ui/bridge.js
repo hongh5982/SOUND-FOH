@@ -132,7 +132,7 @@
   const PHONE_LOW_HZ = 60;
   // the chosen mic's own response (ui/mic-curves.js), taken off the measurement; none for 'other' or a model without a graph
   const micCurve = () => {
-    const M = window.MIC_CURVES;
+    const M = typeof MIC_CURVES !== "undefined" ? MIC_CURVES : null;   // a top-level const is not a window property
     if (!M || S.type === 'other' || !S.model) return null;
     const id = M.map[`${S.modelBrand}|${S.model}`];
     return id && M.curves[id] ? { curve: M.curves[id], name: `${S.modelBrand} ${S.model}` } : null;
