@@ -99,7 +99,7 @@
   // ---------- meters ----------
   // Room noise is learned while no test sound plays (input screen, or the level screen before
   // "테스트 신호 재생"). The level screen then judges the mic by how far the sound rises above it.
-  const ENOUGH_DB = 35, LOW_DB = 20;   // the measurement itself passes at 20 dB above the noise
+  const ENOUGH_DB = 25, LOW_DB = 12;   // the measurement itself passes at 12 dB above the noise (QUIET_SNR)
   function learnNoise(peak) {
     if (tone) { quietSince = 0; return; }
     const now = Date.now();
@@ -140,7 +140,7 @@
     meterLoop('lvLvl', (db, peak) => {
       if (peak >= -1) return ['clip', '너무 커요, 줄여 주세요'];
       if (!tone || S.outLvl <= 0) return ['', '천천히 올려 보세요'];
-      if (noiseDb == null) return !phoneMic() && db < -45 ? ['', '출력 레벨을 조금 올려 주세요'] : ['', `${Math.round(db)} dB`];
+      if (noiseDb == null) return !phoneMic() && db < -60 ? ['', '출력 레벨을 조금 올려 주세요'] : ['', `${Math.round(db)} dB`];
       const rise = peak - noiseDb;
       return rise >= ENOUGH_DB ? ['ok', '충분해요, 더 올리지 않아도 돼요']
         : rise >= LOW_DB ? ['', '측정할 수 있어요'] : ['', '출력 레벨을 조금 올려 주세요'];
@@ -355,10 +355,10 @@
     }
     const db = Math.min(0, TAKE.meter);
     if (sub === 'noise') TAKE.noisePeak = Math.max(TAKE.noisePeak, db);
-    // "잘 들어와요" only when the sweep clearly stands above the room noise heard a moment ago
+    // "잘 들어와요" when the sweep stands above the room noise heard a moment ago, however quiet the mic is
     const floor = TAKE.noisePeak > -120 ? TAKE.noisePeak : -60;
     const txt = db >= -1 ? '찌그러졌어요' : sub === 'noise' ? (db > -45 ? '조금 시끄러워요' : '조용해요')
-      : sub === 'sweep' ? (db < -45 || db < floor + 10 ? '소리가 작아요' : '잘 들어와요') : '쉬는 중';
+      : sub === 'sweep' ? (db < floor + 10 ? '소리가 작아요' : '잘 들어와요') : '쉬는 중';
     setLvl('lvl', db, db >= -1 ? 'clip' : sub === 'noise' && db > -45 ? 'high' : '', txt);
   };
 
