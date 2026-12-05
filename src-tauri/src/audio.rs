@@ -13,11 +13,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 // ---------- level mapping shared by every signal ----------
-/// Slider position 0..1 -> sweep amplitude. 100% gives a -6 dBFS peak sweep.
+/// Slider position 0..1 -> sweep amplitude. 100% gives a -12 dBFS peak sweep: loud enough to measure,
+/// and pushing the slider to the end by mistake stays easy on the ears and the speakers.
 /// Pink noise is scaled to the same RMS so the level screen sounds like the measurement.
 pub fn sweep_amp(level: f32) -> f32 {
     let v = level.clamp(0.0, 1.0);
-    0.5 * v * v
+    0.25 * v * v
 }
 const PINK_RMS: f32 = 0.352; // RMS of `Pink::next()`
 fn pink_gain(level: f32) -> f32 {
@@ -630,7 +631,7 @@ mod tests {
     fn program_layout() {
         let phases: Vec<String> = ["noise", "L", "R", "LR"].iter().map(|s| s.to_string()).collect();
         let (prog, segs, amp) = build_program(&phases, 48000, 1.0, false);
-        assert_eq!(amp, 0.5);
+        assert_eq!(amp, 0.25);
         let kinds: Vec<_> = segs.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, ["lead", "noise", "sweep", "tail", "sweep", "tail", "sweep", "tail"]);
         let total: u64 = segs.iter().map(|s| s.len).sum();

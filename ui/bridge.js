@@ -7,6 +7,7 @@
   const devId = {};          // screen id -> engine id
   let tone = null;           // running test signal: 'alt' | 'both' | null
   let meterOn = null, polling = false;
+  let noiseDb = null, quietSince = 0;   // room noise the mic hears, see meters
   const TAKE = { on: false, layout: null, played: 0, done: false, err: null, meter: -120, t0: 0, busy: false, finishing: false };
 
   const LOOPBACK = /stereo ?mix|스테레오 ?믹스|what ?u ?hear|loopback|wave ?out|루프백/i;
@@ -28,7 +29,7 @@
       OUTPUTS.length = 0; INPUTS.length = 0;
       list.outputs.forEach((d, i) => {
         const id = 'o' + i; devId[id] = d.id;
-        OUTPUTS.push({ id, name: d.name, sub: `${d.channels}채널 · ${d.sample_rate / 1000} kHz${d.is_default ? ' · 기본' : ''}` });
+        OUTPUTS.push({ id, name: d.name, def: !!d.is_default, sub: `${d.channels}채널 · ${d.sample_rate / 1000} kHz${d.is_default ? ' · 기본' : ''}` });
       });
       // loopback inputs ("스테레오 믹스") hear the speakers directly, not the room, so they can't measure anything
       list.inputs.filter(d => !LOOPBACK.test(d.name)).forEach((d, i) => {
@@ -64,6 +65,7 @@
       : devId[S.inp] && ch >= 0 ? `${S.inp}:${ch}` : null;
     if (wantMeter !== meterOn) {
       const was = meterOn;
+      if (wantMeter) noiseDb = null;   // another mic hears another room noise
       meterOn = wantMeter;
       if (!wantMeter) { if (was !== 'phone') invoke('meter_stop'); }
       else if (wantMeter === 'phone') { if (was) invoke('meter_stop'); }
@@ -95,6 +97,20 @@
   }
 
   // ---------- meters ----------
+  // Room noise is learned while no test sound plays (input screen, or the level screen before
+  // "테스트 신호 재생"). The level screen then judges the mic by how far the sound rises above it.
+  const ENOUGH_DB = 35, LOW_DB = 20;   // the measurement itself passes at 20 dB above the noise
+  function learnNoise(peak) {
+    if (tone) { quietSince = 0; return; }
+    const now = Date.now();
+    if (!quietSince) quietSince = now;
+    if (now - quietSince < 500 || peak <= -119) return;   // let the speaker's tail die out first
+    noiseDb = noiseDb == null ? peak : noiseDb * 0.9 + peak * 0.1;
+  }
+  // a phone's mic comes in much quieter than a wired one and its gain can't be changed,
+  // so its bar is lifted until the room noise shows near the bottom (display only)
+  const showBoost = (id) => meterOn === 'phone' ? (noiseDb == null ? 0 : Math.max(0, Math.min(30, -50 - noiseDb)))
+    : id === 'inLvl' ? S.gain || 0 : 0;
   function meterLoop(id, label) {
     let shown = -120;
     loop(async () => {
@@ -102,9 +118,11 @@
       polling = true;
       try {
         const peak = await invoke(meterOn === 'phone' ? 'phone_level' : 'meter_level');   // dBFS since the last poll
-        const db = Math.min(0, peak + (id === 'inLvl' ? S.gain || 0 : 0));
+        const live = meterOn !== 'phone' || PH.connected;
+        if (live) learnNoise(peak);
+        const db = Math.min(0, peak + showBoost(id));
         shown = Math.max(db, shown - 2.5);          // fast up, slow down
-        if (meterOn === 'phone' && !PH.connected) setLvl(id, -120, '', '휴대폰 연결이 끊겼어요');
+        if (!live) setLvl(id, -120, '', '휴대폰 연결이 끊겼어요');
         else setLvl(id, shown, ...label(shown, peak));
       } catch (e) { note(String(e)); }
       polling = false;
@@ -113,11 +131,20 @@
   startInMeter = function () {
     if (phoneMic() ? !S.phoneLinked : !S.ch) return;
     sync();
-    meterLoop('inLvl', (db, peak) => peak >= -1 ? ['clip', '너무 커요'] : db < -60 ? ['', '소리가 거의 없어요'] : ['', `${Math.round(db)} dB`]);
+    meterLoop('inLvl', (db, peak) => peak >= -1 ? ['clip', '너무 커요']
+      : phoneMic() ? ['', '방 소음']
+      : db < -60 ? ['', '소리가 거의 없어요'] : ['', `${Math.round(db)} dB`]);
   };
   startLvMeter = function () {
     sync();
-    meterLoop('lvLvl', (db, peak) => peak >= -1 ? ['clip', '너무 커요, 줄여 주세요'] : S.outLvl <= 0 ? ['', '천천히 올려 보세요'] : db < -45 ? ['', '마이크에 소리가 작게 들어와요'] : ['', `${Math.round(db)} dB`]);
+    meterLoop('lvLvl', (db, peak) => {
+      if (peak >= -1) return ['clip', '너무 커요, 줄여 주세요'];
+      if (!tone || S.outLvl <= 0) return ['', '천천히 올려 보세요'];
+      if (noiseDb == null) return !phoneMic() && db < -45 ? ['', '출력 레벨을 조금 올려 주세요'] : ['', `${Math.round(db)} dB`];
+      const rise = peak - noiseDb;
+      return rise >= ENOUGH_DB ? ['ok', '충분해요, 더 올리지 않아도 돼요']
+        : rise >= LOW_DB ? ['', '측정할 수 있어요'] : ['', '출력 레벨을 조금 올려 주세요'];
+    });
   };
 
   // sliders change the running signal right away
@@ -565,10 +592,7 @@
     e.stopPropagation(); e.preventDefault();
     b.disabled = true;
     invoke('tone_stop'); tone = null; S.tone = false;
-    // exclusive mode lets an app skip the correction, so say so when it is allowed for this output
-    const exclusive = await invoke('exclusive_allowed', { device: dev }).catch(() => null);
-    const exText = exclusive ? ' 독점 모드 앱을 쓰면 Sound FOH 보정이 빠질 수 있어요. 이 설정을 끄면 보정이 적용돼요.' : '';
-    note('스피커 보정을 준비하고 있어요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.' + exText);
+    note('스피커 보정을 준비하고 있어요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.');
     let fresh = false;
     try { fresh = !(await eapoStatus(dev)).enabled; await ensureEapo(dev); } catch (err) { console.warn('eapo', err); }
     EAPO.asked.add(dev); if (devId[S.out]) EAPO.asked.add(devId[S.out]);
@@ -576,6 +600,71 @@
     // a speaker switched on for the first time needs a PC restart before the correction is heard
     if (fresh && EAPO.st[dev]?.enabled) { await invoke('restart_mark').catch(() => {}); return restartLock(); }
     passNext = true; try { (document.querySelector('[data-act="next"]') || b).click(); } finally { passNext = false; }
+  }, true);
+
+  // ---------- exclusive mode: a music app that takes the output alone skips the correction (settings screen) ----------
+  const EXCL = {};   // engine id -> true (allowed) | false (off) | null (can't tell)
+  const XS = { busy: false, err: '', asking: new Set() };
+  async function exclCheck(dev) {
+    if (!dev || XS.asking.has(dev)) return;
+    XS.asking.add(dev);
+    const v = await invoke('exclusive_allowed', { device: dev }).catch(() => null);
+    XS.asking.delete(dev);
+    const changed = EXCL[dev] !== v;
+    EXCL[dev] = v;
+    if (changed && devId[S.out] === dev && key() === 'settings') render();
+  }
+  function exclState() {
+    const dev = devId[S.out];
+    if (!dev) return undefined;
+    if (!(dev in EXCL)) { exclCheck(dev); return undefined; }
+    return EXCL[dev];
+  }
+  // when turning it off by itself fails: the same switch in Windows' Sound window
+  function exclManual() {
+    const name = esc(OUTPUTS.find(o => o.id === S.out)?.name || '이 장치');
+    return `<p class="xerr">${esc(XS.err)} 아래 순서대로 직접 꺼 주세요.</p>
+      <ol class="rules sm">
+        <li>‘Windows 소리 설정 열기’를 눌러요</li>
+        <li>재생 탭에서 ‘${name}’을 두 번 클릭해요</li>
+        <li>고급 탭에서 ‘응용 프로그램이 이 장치를 단독 모드로 사용 가능’ 체크를 끄고 ‘확인’을 눌러요</li>
+      </ol>
+      <button class="btn inline" data-act="soundpanel">Windows 소리 설정 열기</button>`;
+  }
+  // settings only, kept quiet: common apps (YouTube, Melon...) never use exclusive mode
+  window.exclRow = function () {
+    const v = exclState();
+    const val = XS.busy ? '끄는 중… Windows가 물어보면 ‘예’' : v === true ? '허용됨' : v === false ? '꺼짐' : '확인할 수 없음';
+    const row = `<div class="srow"><span class="t">독점 모드</span><span class="v">${val}</span>${v === true && !XS.busy ? '<button class="tool" data-act="excloff">끄기</button>' : ''}</div>`;
+    const more = XS.err ? `<div class="excl">${exclManual()}</div>` : '';
+    return row + more + '<p class="snote">독점 모드나 ASIO로 소리를 내는 일부 음악 앱에는 EQ가 적용되지 않아요.</p>';
+  };
+  window.addEventListener('click', async (e) => {
+    const b = e.target.closest && e.target.closest('[data-act="excloff"],[data-act="soundpanel"]');
+    if (!b) return;
+    const dev = devId[S.out];
+    if (!dev) return;
+    if (b.dataset.act === 'soundpanel') { invoke('sound_panel').catch(err => { console.warn('sound panel', err); }); return; }
+    if (XS.busy) return;
+    XS.busy = true; XS.err = '';
+    tone = null; S.tone = false;
+    render();
+    const name = OUTPUTS.find(o => o.id === S.out)?.name;
+    let v = null;
+    try { v = await invoke('exclusive_off', { device: dev }); }
+    catch (err) { XS.err = String(err) === 'cancelled' ? 'Windows에서 허락하지 않아서 끄지 못했어요.' : '자동으로 끄지 못했어요.'; console.warn('exclusive', err); }
+    XS.busy = false;
+    // the audio service restarted: read the devices again and keep the same speaker picked
+    await loadDevices();
+    const again = OUTPUTS.find(o => o.name === name); if (again) S.out = again.id;
+    const now = devId[S.out];
+    if (now) {
+      if (v === null) v = await invoke('exclusive_allowed', { device: now }).catch(() => null);
+      EXCL[now] = v;
+      if (v === false) XS.err = '';
+      else if (!XS.err) XS.err = '설정이 바뀌지 않았어요.';
+    }
+    render();
   }, true);
 
   // ---------- restart lock: nothing moves on until the PC has restarted ----------
@@ -901,7 +990,13 @@
 
   // ---------- small things ----------
   // pick up devices plugged in while the app is open
-  window.addEventListener('focus', () => { if (['output', 'input'].includes(key())) loadDevices(); });
+  window.addEventListener('focus', () => {
+    if (['output', 'input'].includes(key())) loadDevices();
+    // the main menu says when Windows now plays through another speaker than the profile's
+    else if (key() === 'menu') loadDevices().then(() => { if (key() === 'menu') render(); });
+    // the exclusive-mode switch may have been changed in Windows' Sound window meanwhile
+    if (key() === 'settings' && devId[S.out] && !XS.busy) exclCheck(devId[S.out]).then(() => { if (EXCL[devId[S.out]] === false && XS.err) { XS.err = ''; render(); } });
+  });
 
   // in the app, the sample-data bar is only for screens that are not real yet
   const baseMock = renderMock;
