@@ -123,6 +123,17 @@ pub fn pick_endpoint(all: &[Endpoint], name: &str) -> Option<String> {
     pick(&|n| same_name(&without_number(n), &want))
 }
 
+/// The endpoint Windows' own device list gives for a speaker name: `live` is every plugged-in speaker
+/// as (friendly name, endpoint GUID). The friendly name is the exact name the device list shows, so this
+/// tells two identical speakers apart, which the registry names can't. Only a GUID the registry also
+/// has is returned, spelled as the registry spells it; None when the name isn't there exactly once.
+pub fn pick_live(live: &[(String, String)], name: &str, all: &[Endpoint]) -> Option<String> {
+    let exact: Vec<&String> = live.iter().filter(|(n, _)| n == name).map(|(_, g)| g).collect();
+    let hits = if exact.is_empty() { live.iter().filter(|(n, _)| same_name(n, name)).map(|(_, g)| g).collect() } else { exact };
+    let [guid] = hits.as_slice() else { return None };
+    all.iter().find(|e| e.guid.eq_ignore_ascii_case(guid)).map(|e| e.guid.clone())
+}
+
 /// Adds the Include line to an Equalizer APO config.txt, keeping everything else.
 pub fn with_include(config: &str) -> Option<String> {
     let has = config.lines().any(|l| l.trim().eq_ignore_ascii_case(INCLUDE_LINE));
@@ -231,7 +242,45 @@ mod win {
     /// Finds the render endpoint for a speaker name as the device list shows it (Windows' friendly name,
     /// the same property cpal reads). See pick_endpoint for how names are compared.
     pub fn find_endpoint(name: &str) -> Option<String> {
-        pick_endpoint(&endpoints(), name)
+        let all = endpoints();
+        pick_live(&live::active_render_endpoints(), name, &all).or_else(|| pick_endpoint(&all, name))
+    }
+
+    mod live {
+        use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+        use windows::Win32::Media::Audio::{eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
+
+        /// Every plugged-in speaker as Windows' own device list gives it: (friendly name, endpoint GUID).
+        /// The friendly name is the one cpal shows; the GUID is the endpoint's registry key.
+        /// Empty when the list can't be read; the registry names are used then.
+        pub fn active_render_endpoints() -> Vec<(String, String)> {
+            unsafe {
+                let init = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let out = list().unwrap_or_default();
+                if init.is_ok() {
+                    CoUninitialize();
+                }
+                out
+            }
+        }
+        unsafe fn list() -> windows::core::Result<Vec<(String, String)>> {
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let all = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            let mut out = Vec::new();
+            for i in 0..all.GetCount()? {
+                let Ok(dev) = all.Item(i) else { continue };
+                let Ok(pid) = dev.GetId() else { continue };
+                let id = pid.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(pid.0 as *const _));
+                let name = dev.OpenPropertyStore(STGM_READ).and_then(|s| s.GetValue(&PKEY_Device_FriendlyName)).map(|v| v.to_string()).unwrap_or_default();
+                // "{0.0.0.00000000}.{guid}" -> "{guid}"
+                if let Some((_, guid)) = id.rsplit_once('.') {
+                    out.push((name, guid.to_string()));
+                }
+            }
+            Ok(out)
+        }
     }
     fn endpoints() -> Vec<Endpoint> {
         let Some(render) = read(RENDER) else { return Vec::new() };
@@ -904,5 +953,26 @@ mod tests {
         // println!("cases {cases}: found {ok}, two identical plugged in (not guessed) {amb_none}, WRONG speaker {wrong}, missed {missed}");
         assert_eq!(wrong, 0);
         assert_eq!(missed, 0);
+    }
+
+    #[test]
+    fn windows_list_tells_identical_speakers_apart() {
+        let reg = vec![ep("{aaa-1}", "Line", "Steinberg UR22mkII ", true), ep("{bbb-2}", "Line", "Steinberg UR22mkII ", true)];
+        let live = vec![
+            ("Line (Steinberg UR22mkII )".to_string(), "{AAA-1}".to_string()),
+            ("Line (2- Steinberg UR22mkII )".to_string(), "{bbb-2}".to_string()),
+        ];
+        assert_eq!(pick_live(&live, "Line (Steinberg UR22mkII )", &reg).as_deref(), Some("{aaa-1}"));
+        assert_eq!(pick_live(&live, "Line (2- Steinberg UR22mkII )", &reg).as_deref(), Some("{bbb-2}"));
+        assert_eq!(pick_live(&live, "Line(2- Steinberg UR22mkII )", &reg).as_deref(), Some("{bbb-2}"));
+        // not in Windows' list, or the list couldn't be read: left to the registry names
+        assert_eq!(pick_live(&live, "Speakers (Realtek(R) Audio)", &reg), None);
+        assert_eq!(pick_live(&[], "Line (Steinberg UR22mkII )", &reg), None);
+        // a GUID the registry doesn't have is never returned
+        let live = vec![("Line (Steinberg UR22mkII )".to_string(), "{zzz}".to_string())];
+        assert_eq!(pick_live(&live, "Line (Steinberg UR22mkII )", &reg), None);
+        // the same name twice in Windows' list: not guessed
+        let live = vec![("X (Y)".to_string(), "{aaa-1}".to_string()), ("X (Y)".to_string(), "{bbb-2}".to_string())];
+        assert_eq!(pick_live(&live, "X (Y)", &reg), None);
     }
 }
