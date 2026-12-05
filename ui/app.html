@@ -29,7 +29,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--
 button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 :focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 8px; }
 
-.app { max-width: 1240px; margin: 0 auto; padding-block: 22px 40px;
+.app { max-width: calc(512px + (100vh - 230px) * 4 / 3); margin: 0 auto; padding-block: 22px 40px;   /* widest: the task column plus a room that still fits the window's height */
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .logo { height: 24px; width: auto; display: block; }
@@ -116,6 +116,8 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
   padding-block: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-bottom, 0px)); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .room.expanded .stage-wrap, .room.expanded .cap { width: min(1200px, 100%, calc((100vh - 90px) * 4 / 3)); }
 .stage-wrap { position: relative; }
+/* the room keeps its 4:3 shape and never grows taller than the window, whatever the size (the window is scaled up with its size, see chrome.js) */
+@media (min-width: 961px) { .room:not(.expanded) .stage-wrap { max-width: calc((100vh - 230px) * 4 / 3); margin-inline: auto; } }
 
 .app { padding-bottom: 40px; }
 .app.splashing { padding-bottom: 0 !important; }
