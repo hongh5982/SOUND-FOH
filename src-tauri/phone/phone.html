@@ -203,6 +203,7 @@
       if (r.status === 403) { show('s-nokey'); busy = false; return; }
       const j = await r.json();
       st.online = true; st.lastOk = Date.now();
+      if (typeof j.net === 'string') st.net = j.net;
       act(j.cmd);
     } catch (e) {
       if (Date.now() - st.lastOk > 3000) st.online = false;
@@ -227,7 +228,8 @@
     const title = $('r-title'), text = $('r-text'), big = $('r-big');
     if (!st.online) {
       title.textContent = 'PC를 찾고 있어요';
-      text.textContent = 'PC와 휴대폰이 같은 Wi‑Fi에 있는지, PC에서 Sound FOH가 켜져 있는지 확인해 주세요.';
+      text.textContent = 'PC와 휴대폰이 같은 Wi‑Fi에 있는지, PC에서 Sound FOH가 켜져 있는지 확인해 주세요.'
+        + (st.net ? ' PC는 ‘' + st.net + '’에 있어요.' : '');
       big.hidden = true;
     } else if (st.state === 'rec') {
       title.textContent = '녹음 중이에요';

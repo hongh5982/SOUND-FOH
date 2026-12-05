@@ -157,6 +157,9 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .list { background: var(--surface); border-radius: 16px; padding: 6px; max-height: 330px; overflow: auto; display: grid; gap: 2px; }
 .list button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; border: 0; border-radius: 12px; padding: 13px 12px; cursor: pointer; font-size: 16px; font-weight: 500; }
 .list button:hover { background: var(--surface-2); }
+.list .kind { font-size: 18px; font-weight: 800; padding: 14px 12px 2px; }
+.list .bname { font-size: 13px; color: var(--sub); padding: 8px 12px 2px; }
+.list .tag { display: inline-block; margin-left: 8px; font-size: 11px; font-weight: 700; color: #000; background: #fff; border-radius: 6px; padding: 2px 6px; vertical-align: 2px; }
 .list button[aria-selected="true"] { background: var(--surface-2); font-weight: 700; }
 .brandname { color: var(--sub); font-size: 14px; font-weight: 400; margin-left: 8px; }
 .empty { padding: 14px 12px; color: var(--sub); font-size: 15px; }
@@ -167,6 +170,11 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .qr { width: 168px; height: 168px; display: block; }
 .phnote { display: block; font-size: 13px; font-weight: 400; color: #8a8a8a; margin-top: 4px; line-height: 1.5; }
 .phwait { font-size: 15px; margin: 14px 0 4px; }
+.phnet { font-size: 15px; line-height: 1.6; margin: 14px 0 0; }
+.phnet b { font-weight: 600; }
+.phhelp { margin: 12px 0 0; font-size: 14px; color: #8a8a8a; line-height: 1.6; }
+.phhelp p { margin: 0 0 4px; color: #ddd; }
+.phhelp ul { margin: 0; padding-left: 18px; }
 .phurl { font-size: 13px; color: #8a8a8a; margin: 0; line-height: 1.5; word-break: break-all; }
 .phurl b { color: #ddd; font-weight: 600; }
 .rules.sm li { font-size: 16px; }
@@ -381,17 +389,157 @@ const STEPS = ['start', 'type', 'model', 'output', 'input', 'level', 'place', 'r
 const SETUP_END = 6; // last setup step index
 const key = () => STEPS[S.step];
 
-const MIC_TYPES = [
-  { id: 'phone', t: '스마트폰', d: '따로 마이크가 없을 때', ico: '<rect x="12" y="4" width="16" height="32" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="20" cy="31" r="1.6" fill="currentColor"/>' },
-  { id: 'general', t: '일반 마이크', d: '노래·방송·회의용 마이크', ico: '<rect x="14" y="4" width="12" height="20" rx="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 20a11 11 0 0 0 22 0M20 31v5M14 36h12" fill="none" stroke="currentColor" stroke-width="2"/>' },
-  { id: 'meas', t: '측정용 마이크', d: 'UMIK-1, ECM8000 같은 마이크', ico: '<path d="M18 4h4l1 6h-6z" fill="currentColor"/><rect x="17" y="10" width="6" height="26" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>' },
-  { id: 'other', t: '기타', d: '잘 모르겠어요', ico: '<circle cx="20" cy="20" r="14" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 16a4.5 4.5 0 1 1 6 4.2c-1.2.5-1.5 1.3-1.5 2.8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="20" cy="28" r="1.6" fill="currentColor"/>' },
+const TYPE_OPTS = [
+  { id: 'phone', t: '핸드폰', d: '휴대폰을 마이크로 써요', ico: '<rect x="12" y="4" width="16" height="32" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="20" cy="31" r="1.6" fill="currentColor"/>' },
+  { id: 'mic', t: '마이크', d: '다이나믹·콘덴서·측정용 마이크', ico: '<rect x="14" y="4" width="12" height="20" rx="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 20a11 11 0 0 0 22 0M20 31v5M14 36h12" fill="none" stroke="currentColor" stroke-width="2"/>' },
 ];
-const MODELS = {
-  phone: [['Samsung','Galaxy S24'],['Samsung','Galaxy S23'],['Samsung','Galaxy Z Flip5'],['Apple','iPhone 15'],['Apple','iPhone 14'],['Apple','iPhone 13'],['Google','Pixel 8'],['Xiaomi','Redmi Note 13']],
-  general: [['Shure','SM58'],['Shure','SM57'],['Audio-Technica','AT2020'],['RØDE','NT-USB'],['Logitech (Blue)','Yeti'],['Samson','Q2U'],['Fifine','K669']],
-  meas: [['miniDSP','UMIK-1'],['miniDSP','UMIK-2'],['Dayton Audio','EMM-6'],['Dayton Audio','iMM-6'],['Behringer','ECM8000'],['Sonarworks','SL1'],['beyerdynamic','MM 1']],
-};
+// the microphone list: [kind, brand, model, measurement?]; d = dynamic, c = condenser
+const MIC_LIST = [
+  // 다이나믹
+  ["d", "Shure", "SM58", 0],
+  ["d", "Shure", "SM57", 0],
+  ["d", "Shure", "SM7B", 0],
+  ["d", "Shure", "SM7dB", 0],
+  ["d", "Shure", "MV7+", 0],
+  ["d", "Shure", "MV7X", 0],
+  ["d", "Shure", "Beta 58A", 0],
+  ["d", "Shure", "Beta 57A", 0],
+  ["d", "Shure", "Beta 52A", 0],
+  ["d", "Shure", "Beta 56A", 0],
+  ["d", "Shure", "KSM8 Dualdyne", 0],
+  ["d", "Shure", "PGA48", 0],
+  ["d", "Shure", "PGA58", 0],
+  ["d", "Shure", "PGA56", 0],
+  ["d", "Shure", "PGA52", 0],
+  ["d", "Shure", "55SH Series II", 0],
+  ["d", "Shure", "Super 55", 0],
+  ["d", "Shure", "520DX (Green Bullet)", 0],
+  ["d", "Shure", "SV100", 0],
+  ["d", "Sennheiser", "e835", 0],
+  ["d", "Sennheiser", "e835-S", 0],
+  ["d", "Sennheiser", "e845", 0],
+  ["d", "Sennheiser", "e945", 0],
+  ["d", "Sennheiser", "e609 Silver", 0],
+  ["d", "Sennheiser", "e906", 0],
+  ["d", "Sennheiser", "e602-II", 0],
+  ["d", "Sennheiser", "e902", 0],
+  ["d", "Sennheiser", "e604", 0],
+  ["d", "Sennheiser", "e904", 0],
+  ["d", "Sennheiser", "MD 421-II", 0],
+  ["d", "Sennheiser", "MD 421 Kompakt", 0],
+  ["d", "Sennheiser", "MD 441-U", 0],
+  ["d", "Sennheiser", "MD 435", 0],
+  ["d", "Sennheiser", "XS 1", 0],
+  ["d", "Electro-Voice", "RE20", 0],
+  ["d", "Electro-Voice", "RE320", 0],
+  ["d", "Electro-Voice", "RE27N/D", 0],
+  ["d", "Electro-Voice", "ND76", 0],
+  ["d", "Electro-Voice", "ND86", 0],
+  ["d", "Electro-Voice", "ND96", 0],
+  ["d", "Electro-Voice", "ND44 / ND46", 0],
+  ["d", "Electro-Voice", "ND68", 0],
+  ["d", "Beyerdynamic", "M88 TG", 0],
+  ["d", "Beyerdynamic", "M201 TG", 0],
+  ["d", "Beyerdynamic", "TG V70d", 0],
+  ["d", "Beyerdynamic", "TG V50d", 0],
+  ["d", "Beyerdynamic", "M70 PRO X", 0],
+  ["d", "AKG", "D5", 0],
+  ["d", "AKG", "D7", 0],
+  ["d", "AKG", "D112 MkII", 0],
+  ["d", "AKG", "D40", 0],
+  ["d", "Audix", "OM2", 0],
+  ["d", "Audix", "OM5", 0],
+  ["d", "Audix", "OM7", 0],
+  ["d", "Audix", "D6", 0],
+  ["d", "Audix", "i5", 0],
+  ["d", "Audix", "D2 / D4", 0],
+  ["d", "Rode", "PodMic", 0],
+  ["d", "Rode", "PodMic USB", 0],
+  ["d", "Rode", "Procaster", 0],
+  ["d", "Rode", "M1", 0],
+  ["d", "sE Electronics", "V7", 0],
+  ["d", "sE Electronics", "DynaCaster", 0],
+  ["d", "Telefunken", "M80", 0],
+  ["d", "Telefunken", "M81", 0],
+  ["d", "Heil Sound", "PR 40", 0],
+  ["d", "Heil Sound", "PR 30", 0],
+  ["d", "Audio-Technica", "ATR2100x-USB", 0],
+  ["d", "Audio-Technica", "AT2040", 0],
+  ["d", "Samson", "Q2U", 0],
+  ["d", "Behringer", "B906", 0],
+  ["d", "Behringer", "XM8500", 0],
+  // 콘덴서 (측정용 표시가 있는 것은 측정 마이크 그림이 나와요)
+  ["c", "miniDSP", "UMIK-1", 1],
+  ["c", "Dayton Audio", "UMM-6", 1],
+  ["c", "Dayton Audio", "EMM-6", 1],
+  ["c", "Dayton Audio", "iMM-6", 1],
+  ["c", "Behringer", "ECM8000", 1],
+  ["c", "Sonarworks", "SoundID Ref Mic", 1],
+  ["c", "IK Multimedia", "ARC System ME", 1],
+  ["c", "dbx", "RTA-M", 1],
+  ["c", "PreSonus", "PRM1", 1],
+  ["c", "Superlux", "ECM999", 1],
+  ["c", "Audix", "TM1", 1],
+  ["c", "Earthworks", "M30", 1],
+  ["c", "NTI Audio", "M2211", 1],
+  ["c", "beyerdynamic", "MM 1", 1],
+  ["c", "Samson", "MM01", 1],
+  ["c", "Blue (Logitech)", "Yeti", 0],
+  ["c", "HyperX", "QuadCast", 0],
+  ["c", "Audio-Technica", "AT2020USB+", 0],
+  ["c", "Audio-Technica", "AT2020 USB", 0],
+  ["c", "Samson", "G-Track Pro", 0],
+  ["c", "Samson", "MeUSB", 0],
+  ["c", "Samson", "Meteor Mic", 0],
+  ["c", "Razer", "Seiren X", 0],
+  ["c", "ASUS", "ROG Carnyx", 0],
+  ["c", "Mackie", "EM-91CU", 0],
+  ["c", "Marantz", "MPM-1000U", 0],
+  ["c", "BOYA", "BY-PM700", 0],
+  ["c", "Britz", "BE-STM700", 0],
+  ["c", "Audio-Technica", "AT2020", 0],
+  ["c", "Audio-Technica", "AT2035", 0],
+  ["c", "Audio-Technica", "AT4040", 0],
+  ["c", "Audio-Technica", "AT2021", 0],
+  ["c", "Rode", "NT1", 0],
+  ["c", "Rode", "NT5", 0],
+  ["c", "Rode", "M5", 0],
+  ["c", "Lewitt", "LCT 240 PRO", 0],
+  ["c", "Lewitt", "LCT 040 MATCH", 0],
+  ["c", "sE Electronics", "sE X1 A", 0],
+  ["c", "sE Electronics", "sE220", 0],
+  ["c", "sE Electronics", "sE7", 0],
+  ["c", "sE Electronics", "sE8", 0],
+  ["c", "AKG", "P120", 0],
+  ["c", "AKG", "P220", 0],
+  ["c", "AKG", "C214", 0],
+  ["c", "AKG", "P170", 0],
+  ["c", "AKG", "C1000 S", 0],
+  ["c", "MXL", "990", 0],
+  ["c", "MXL", "770", 0],
+  ["c", "MXL", "V67G", 0],
+  ["c", "Behringer", "C-1", 0],
+  ["c", "Behringer", "B-1", 0],
+  ["c", "Behringer", "C-2", 0],
+  ["c", "Neumann", "TLM 102", 0],
+  ["c", "Neumann", "TLM 103", 0],
+  ["c", "PreSonus", "M7", 0],
+  ["c", "Aston", "Origin", 0],
+  ["c", "Warm Audio", "WA-47jr", 0],
+  ["c", "Warm Audio", "WA-87", 0],
+  ["c", "Shure", "SM81", 0],
+];
+// the phone list: [brand, model]
+const PHONE_LIST = [
+  ["Apple", "iPhone 14 시리즈"],
+  ["Apple", "iPhone 15 시리즈"],
+  ["Apple", "iPhone 16 시리즈"],
+  ["Apple", "iPhone 17 시리즈"],
+  ["Samsung", "Galaxy S24 시리즈"],
+  ["Samsung", "Galaxy S25 시리즈"],
+  ["Samsung", "Galaxy S26 시리즈"],
+];
+
 const OUTPUTS = [
   { id: 'rt', name: '스피커', sub: 'Realtek High Definition Audio' },
   { id: 'm2o', name: 'Out 1-2', sub: 'MOTU M2' },
@@ -643,7 +791,7 @@ function tuneTarget() { const it = ISSUES[tuneIdx()[TFIX[TUNE.round - 1]]]; retu
 const S = {};
 function resetSetup() {
   Object.assign(S, { step: 0, reached: 0, scen: S.scen || 'good',
-    type: null, model: null, modelBrand: null, modelOther: '', noModel: false, query: '', otherOpen: false,
+    type: null, model: null, modelBrand: null, meas: false, query: '',
     out: null, outVol: 0, tone: false, inp: null, ch: null, gain: 0, phoneLinked: false, linking: false,
     lvlOn: false, outLvl: 0, setLvl: 0, autostart: true, resetAsk: false, fromSettings: null, newProf: false, prRen: null, prDel: null, checks: [false, false, false, false], openIssue: null, tab: 'fr', show: { L: true, R: true, LR: true }, dIssue: null, profName: 'My Speaker Profile', renaming: false, tuneFrom: null });
 }
@@ -651,7 +799,7 @@ resetSetup();
 const RUN = {};
 function resetRun() {
   Object.assign(RUN, { queue: [], qi: 0, sub: 'idle', t0: 0, prog: 0, f: 20, round: 0, accepted: false, res: {} });
-  ORDER.forEach(k => RUN.res[k] = { state: 'wait', peak: -99, clip: false, event: false, db: null });
+  ORDER.forEach(k => RUN.res[k] = { state: 'wait', peak: -99, clip: false, event: false, db: null, shake: false });
 }
 resetRun();
 
@@ -661,12 +809,16 @@ const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt
 const active = () => ['noise', 'sweep', 'xfer', 'gap'].includes(RUN.sub);
 const fmtHz = (f) => f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 1 : 2) + '<small>kHz</small>' : Math.round(f) + '<small>Hz</small>';
 const lvlPct = (db) => Math.max(0, Math.min(100, (db + 60) / 60 * 100));
-const modelLabel = () => S.model ? `${S.modelBrand} ${S.model}` : S.modelOther.trim() || (S.noModel ? '모델 없이' : null);
+const modelLabel = () => S.model ? `${S.modelBrand} ${S.model}` : S.type === 'other' ? '기타 마이크' : null;
+
+const KIND = { d: '다이나믹', c: '콘덴서' };
+// search ignores case, spaces and dashes: 'umik 1' finds 'UMIK-1'
+const norm = (t) => String(t).toLowerCase().replace(/[\s\-_]/g, '');
 
 function canNext() {
   switch (key()) {
     case 'type': return !!S.type;
-    case 'model': return !!S.model || S.noModel || S.modelOther.trim().length > 0;
+    case 'model': return !!S.model || S.type === 'other';
     case 'output': return !!S.out;
     case 'input': return S.type === 'phone' ? S.phoneLinked : (!!S.inp && !!S.ch);
     case 'level': return S.outLvl > 0;
@@ -712,14 +864,15 @@ function evaluate() {
   const r = RUN.res;
   if (!SWEEPS.every(k => r[k].state === 'done') || r.noise.db === null) return { items: [], problems: [], ready: false };
   const nz = r.noise.db, list = (f) => SWEEPS.filter(f).map(k => PH[k].short).join(', ');
-  const loud = list(k => r[k].peak >= -1), quiet = list(isQuiet), clip = list(k => r[k].clip), evt = list(k => r[k].event);
+  const loud = list(k => r[k].peak >= -1), quiet = list(isQuiet), clip = list(k => r[k].clip), evt = list(k => r[k].event), shk = list(k => !!r[k].shake);
   const items = [
     ['소리 크기', loud ? ['bad', `${loud} 너무 커요`] : quiet ? ['warn', `${quiet} 작아요`] : ['ok', '적당해요']],
     ['찌그러짐', clip ? ['bad', `${clip}에서 있어요`] : ['ok', '없어요']],
     ['주변 소음', evt ? ['warn', `${evt}에서 소음`] : nz > -45 ? ['warn', '조금 시끄러워요'] : ['ok', '조용해요']],
     [S.type === 'phone' ? '녹음 파일' : '측정 데이터', ['ok', '모두 받았어요']],
+    ...(shk ? [['흔들림', ['warn', `${shk} 측정 중 흔들렸어요`]]] : []),
   ];
-  return { items, problems: SWEEPS.filter(k => r[k].clip || r[k].event || isQuiet(k)), ready: true };
+  return { items, problems: SWEEPS.filter(k => r[k].clip || r[k].event || r[k].shake || isQuiet(k)), ready: true };
 }
 
 // ---------- screens ----------
@@ -727,35 +880,42 @@ const VIEWS = {
   start: () => '',
 
   type: () => `
-    <h1>어떤 마이크로<br>측정하나요?</h1>
-    <div class="body"><div class="opts" role="radiogroup" aria-label="마이크 종류">
-      ${MIC_TYPES.map(m => opt(`data-type="${m.id}"`, S.type === m.id, m.t, m.d, m.ico)).join('')}
+    <h1>무엇으로<br>측정하나요?</h1>
+    <div class="body"><div class="opts" role="radiogroup" aria-label="측정 기기">
+      ${TYPE_OPTS.map(m => opt(`data-type="${m.id}"`, S.type === m.id, m.t, m.d, m.ico)).join('')}
     </div></div>
     ${btnNext()}`,
 
   model: () => {
-    if (S.type === 'other') return `
-      <h1>마이크 이름을<br>알면 적어 주세요</h1>
-      <div class="body">
-        <input class="search" id="otherName" placeholder="예: 노트북 내장 마이크" value="${esc(S.modelOther)}" aria-label="마이크 이름">
-        ${opt('data-nomodel="1" role="checkbox"', S.noModel, '모델 없이 진행할게요')}
-      </div>
-      ${btnNext()}`;
-    const q = S.query.trim().toLowerCase();
-    const list = MODELS[S.type].filter(([b, m]) => (b + ' ' + m).toLowerCase().includes(q));
-    const custom = S.modelOther || S.noModel || S.otherOpen;
+    const phone = S.type === 'phone';
+    const q = norm(S.query);
+    const hit = (...parts) => !q || norm(parts.join(' ')).includes(q);
+    const pick = (b, m, meas) => `<button role="option" aria-selected="${S.model === m && S.modelBrand === b}" data-model="${esc(m)}" data-brand="${esc(b)}" data-meas="${meas ? 1 : 0}"><span>${esc(m)}${meas ? '<span class="tag">측정용</span>' : ''}</span><span class="chk">✓</span></button>`;
+    let body = '';
+    if (phone) {
+      const brands = [...new Set(PHONE_LIST.map(([b]) => b))];
+      brands.forEach(b => {
+        const rows = PHONE_LIST.filter(([bb, m]) => bb === b && hit(bb, m));
+        if (rows.length) body += `<div class="bname">${esc(b)}</div>` + rows.map(([bb, m]) => pick(bb, m, 0)).join('');
+      });
+    } else {
+      ['d', 'c'].forEach(k => {
+        const rows = MIC_LIST.filter(([kk, b, m]) => kk === k && hit(KIND[k], b, m));
+        if (!rows.length) return;
+        body += `<div class="kind">${KIND[k]}</div>`;
+        [...new Set(rows.map(r => r[1]))].forEach(b => {
+          body += `<div class="bname">${esc(b)}</div>` + rows.filter(r => r[1] === b).map(([, bb, m, me]) => pick(bb, m, me)).join('');
+        });
+      });
+    }
+    if (!body) body = '<div class="empty">맞는 모델이 없어요</div>';
+    const other = phone ? '' : `<button role="option" aria-selected="${S.type === 'other'}" data-other="1"><span>기타 · 목록에 없어요</span><span class="chk">✓</span></button>`;
     return `
-      <h1>${S.type === 'phone' ? '휴대폰' : '마이크'} 모델을<br>골라 주세요</h1>
+      <h1>${phone ? '휴대폰' : '마이크'} 모델을<br>골라 주세요</h1>
       <div class="body">
-        <input class="search" id="q" placeholder="검색" value="${esc(S.query)}" autocomplete="off" aria-label="모델 검색">
-        <div class="list" role="listbox" aria-label="모델 목록">
-          ${list.length ? list.map(([b, m]) => `<button role="option" aria-selected="${S.model === m}" data-model="${m}" data-brand="${b}"><span>${m}<span class="brandname">${b}</span></span><span class="chk">✓</span></button>`).join('') : '<div class="empty">맞는 모델이 없어요</div>'}
-          <button role="option" aria-selected="${!!custom && !S.model}" data-other="1"><span>기타 · 목록에 없어요</span><span class="chk">✓</span></button>
-        </div>
-        ${custom ? `
-          <input class="search" id="otherName" placeholder="모델 이름 (몰라도 괜찮아요)" value="${esc(S.modelOther)}" aria-label="모델 이름">
-          ${opt('data-nomodel="1" role="checkbox"', S.noModel, '모델 없이 진행할게요')}
-          <p class="hint">목록에 없는 마이크는 보정 없이 측정해요.</p>` : ''}
+        <input class="search" id="q" placeholder="${phone ? '휴대폰 이름 검색' : '브랜드나 모델 이름으로 검색 (예: umik, shure)'}" value="${esc(S.query)}" autocomplete="off" aria-label="모델 검색">
+        <div class="list" role="listbox" aria-label="모델 목록">${body}${other}</div>
+        ${!phone && S.type === 'other' ? '<p class="hint">목록에 없는 마이크는 보정 없이 측정해요.</p>' : ''}
       </div>
       ${btnNext()}`;
   },
@@ -779,8 +939,9 @@ const VIEWS = {
         <h1>휴대폰을<br>연결해 주세요</h1>
         <div class="body">
           <div class="qrwrap">${qrSVG()}</div>
+          ${window.phoneNet ? window.phoneNet() : ''}
           <ol class="rules sm">
-            <li>휴대폰과 PC를 같은 Wi‑Fi에 연결해요</li>
+            <li>휴대폰을 아래에 나오는 PC의 Wi‑Fi에 연결해요</li>
             <li>휴대폰 카메라로 QR 코드를 찍고 뜨는 주소를 열어요</li>
             <li><span>‘안전하지 않은 연결’ 경고가 나오면 그대로 들어가요<small class="phnote">아이폰: 세부사항 보기 → 이 웹 사이트 방문<br>안드로이드: 고급 → 계속<br>PC에서 직접 여는 페이지라서 처음 한 번만 나와요</small></span></li>
             <li>‘마이크 켜기’를 누르고 허용해요</li>
@@ -889,6 +1050,7 @@ const VIEWS = {
     if (!ev.ready) return `<h1>아직 측정 데이터가 없어요</h1><div class="body"></div><div class="actions"><button class="btn primary" data-act="start">측정 시작하기</button></div>`;
     const pr = ev.problems, names = pr.map(k => NICE[k]).join(', ');
     const clip = pr.some(k => RUN.res[k].clip), evt = pr.some(k => RUN.res[k].event), quiet = !clip && pr.some(isQuiet);
+    const shake = pr.some(k => RUN.res[k].shake);
     const rows = `<div class="rows">${ev.items.map(([t, [c, v]]) => `<div class="r"><span class="t">${t}</span><span class="v ${c}">${v}</span></div>`).join('')}</div>`;
     if (!pr.length) return `
       <div class="badge ok">✓</div>
@@ -899,14 +1061,14 @@ const VIEWS = {
     return `
       <div class="badge warn">!</div>
       <h1>${names} 측정을<br>다시 하면 더 정확해요</h1>
-      <p class="sub">${[clip && '저음에서 소리가 찌그러졌어요.', quiet && '마이크에 들어온 소리가 작아요.', evt && '측정 중에 다른 소리가 들어왔어요.'].filter(Boolean).join(' ')}</p>
+      <p class="sub">${[clip && '저음에서 소리가 찌그러졌어요.', quiet && '마이크에 들어온 소리가 작아요.', evt && '측정 중에 다른 소리가 들어왔어요.', shake && '측정 중에 마이크가 흔들렸어요. 측정 중에는 움직이지 마세요.'].filter(Boolean).join(' ')}</p>
       <div class="body">${rows}
         ${clip || quiet ? `<div class="now"><div class="lvlrow"><span>출력 레벨을 조금 ${clip ? '낮춰' : '높여'} 주세요</span></div>
           <div class="fader"><input type="range" id="reLvl" min="0" max="100" step="1" value="${S.outLvl}" aria-label="출력 레벨"><span class="readout" id="reLvlR">${S.outLvl}%</span></div></div>` : ''}
       </div>
       <div class="actions">
-        <button class="btn primary" data-act="redo">${names} 다시 측정</button>
-        <button class="btn" data-act="accept">이대로 진행</button>
+        <button class="btn primary" data-act="redo">${shake ? '다시 측정하기' : names + ' 다시 측정'}</button>
+        <button class="btn" data-act="accept">${shake ? '그대로 쓰기' : '이대로 진행'}</button>
         <button class="textbtn" data-act="again">마이크가 움직였다면 처음부터 다시</button>
       </div>`;
   },
@@ -931,6 +1093,7 @@ const VIEWS = {
       ${phys.length ? `<section class="grp"><h2 class="grp-h"><span class="tag warn">직접 바꿔야 해요</span><span class="cnt">${phys.length}</span></h2>
         <div class="issues">${phys.map(([it, i]) => card(it, i)).join('')}</div>
         <div class="remeasure"><span>바꾼 뒤에는 다시 측정해야 해요</span><button class="btn inline" data-act="remeasure">바꾸고 다시 측정하기</button></div></section>` : ''}
+      ${ANA && ANA.mic ? `<p class="hint">마이크 보정: ${esc(ANA.mic)} 적용</p>` : ''}
     </div>
     <div class="actions">
       <button class="btn primary" data-act="tune">자동 튜닝 시작하기</button>
@@ -1308,7 +1471,7 @@ document.addEventListener('click', (e) => {
   if (d.sc) { S.scen = d.sc; if (S.step > SETUP_END) { stopLoop(); resetRun(); return go(STEPS.indexOf('ready')); } return renderMock(); }
   if (d.act === 'skip') {
     stopLoop(); resetRun();
-    Object.assign(S, { type: 'meas', model: 'UMIK-1', modelBrand: 'miniDSP', out: 'm2o', outVol: 70, inp: 'umik', ch: 'Mono', outLvl: 62, setLvl: 62, checks: [true, true, true, true], reached: SETUP_END });
+    Object.assign(S, { type: 'mic', meas: true, model: 'UMIK-1', modelBrand: 'miniDSP', out: 'm2o', outVol: 70, inp: 'umik', ch: 'Mono', outLvl: 62, setLvl: 62, checks: [true, true, true, true], reached: SETUP_END });
     return go(STEPS.indexOf('ready'));
   }
   if (d.act === 'begin') {
@@ -1327,12 +1490,11 @@ document.addEventListener('click', (e) => {
   if (d.act === 'back' && S.fromSettings === 'mic' && key() === 'input') return go(STEPS.indexOf('model'));
   if (d.act === 'back') { if (key() === 'detail' && VIEW.from) return closeMeas(); if (key() === 'run' || key() === 'check') return go(STEPS.indexOf('ready')); if (key() === 'detail' || key() === 'tune' || key() === 'done') { stopLoop(); return go(STEPS.indexOf('result')); } if (key() === 'tuneprep') return go(S.tuneFrom ?? STEPS.indexOf('result')); if (key() === 'profiles' || key() === 'settings') return go(STEPS.indexOf('menu')); if (S.fromSettings && S.step <= SETUP_END && (key() === 'output' || key() === 'type')) { S.fromSettings = null; return go(STEPS.indexOf('settings')); } return go(S.step - 1); }
   if (d.type) {
-    if (S.type !== d.type) Object.assign(S, { model: null, modelBrand: null, modelOther: '', noModel: false, query: '', otherOpen: false, inp: null, ch: null, phoneLinked: false, linking: false });
+    if (S.type !== d.type) Object.assign(S, { model: null, modelBrand: null, meas: false, query: '', inp: null, ch: null, phoneLinked: false, linking: false });
     S.type = d.type; return render();
   }
-  if (d.model) { Object.assign(S, { model: d.model, modelBrand: d.brand, modelOther: '', noModel: false, otherOpen: false }); return render(); }
-  if (d.other) { Object.assign(S, { model: null, modelBrand: null, otherOpen: true }); render(); const i = $('#otherName'); if (i) i.focus(); return; }
-  if (d.nomodel) { S.noModel = !S.noModel; if (S.noModel) { S.model = null; S.modelOther = ''; } return render(); }
+  if (d.model) { Object.assign(S, { type: S.type === 'phone' ? 'phone' : 'mic', model: d.model, modelBrand: d.brand, meas: d.meas === '1' }); return render(); }
+  if (d.other) { Object.assign(S, { type: 'other', model: null, modelBrand: null, meas: false }); return render(); }
   if (d.out) { S.out = d.out; return render(); }
   if (d.act === 'tone') { S.tone = !S.tone; return render(); }
   if (d.inp) { S.inp = d.inp; const sel = INPUTS.find(i => i.id === d.inp); S.ch = sel.ch.length === 1 ? sel.ch[0] : null; render(); return startInMeter(); }
@@ -1455,7 +1617,6 @@ document.addEventListener('keydown', (e) => { if (e.target.id === 'profName') { 
 document.addEventListener('input', (e) => {
   const t = e.target;
   if (t.id === 'q') { S.query = t.value; const pos = t.selectionStart; render(); const q = $('#q'); q.focus(); q.setSelectionRange(pos, pos); return; }
-  if (t.id === 'otherName') { S.modelOther = t.value; if (t.value) S.noModel = false; const c = main.querySelector('[data-nomodel]'); if (c) c.setAttribute('aria-checked', S.noModel); return refreshNext(); }
   if (t.id === 'outVol') { S.outVol = +t.value; $('#outVolR').textContent = t.value + '%'; return setFill(t); }
   if (t.id === 'gain') { S.gain = +t.value; $('#gainR').textContent = '+' + t.value; return setFill(t); }
   if (t.id === 'outLvl') { S.outLvl = +t.value; $('#outLvlR').textContent = t.value + '%'; setFill(t); return refreshNext(); }
@@ -2097,8 +2258,8 @@ document.addEventListener('change', (e) => {
       setOpacity(g, g.userData.k);
     });
     // the mic model follows the chosen mic type
-    measMic.visible = S.type === 'meas' || S.type === 'other' || !S.type;
-    handMic.visible = S.type === 'general';
+    measMic.visible = !S.type || (S.type === 'mic' && S.meas);
+    handMic.visible = S.type === 'other' || (S.type === 'mic' && !S.meas);
     phone.visible = S.type === 'phone';
     if (phoneMsg !== M.phone) { phoneMsg = M.phone; phoneScreen(phoneMsg); }
     // only the speaker being measured sounds; rings get faster as the sweep rises
@@ -2137,6 +2298,7 @@ document.addEventListener('change', (e) => {
 <script>render();</script>
 <script src="chrome.js"></script>
 <script src="dsp.js"></script>
+<script src="mic-curves.js"></script>
 <script src="analysis.js"></script>
 <script src="tune.js"></script>
 <script src="sync.js"></script>

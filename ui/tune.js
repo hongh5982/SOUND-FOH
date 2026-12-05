@@ -18,6 +18,8 @@ const TUNER = (() => {
     arrivalMs: 0.1,     // and this close in time
     fHi: 12000, boostLo: 250, boostHi: 8000,   // below 250 Hz a gap is almost always the room, so it is never lifted
   };
+  // highest frequency the tuner may correct; a mic whose graph ends earlier lowers it (set per measurement)
+  let fHiNow = LIM.fHi;
   const FS = 48000;
   const mean = (a) => a.reduce((s, v) => s + v, 0) / Math.max(1, a.length);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -57,7 +59,7 @@ const TUNER = (() => {
     filters.forEach(fl => {
       if (fl.kind === 'lift') return;
       freqs.forEach((f, i) => {
-        if (f < lo || f > LIM.fHi) return;
+        if (f < lo || f > fHiNow) return;
         const o = oct(f, fl.f);
         if (o < 1 / 12 || o > 1) return;                       // the skirt, not the middle of the cut
         const skirt = filterDb(fl, f), over = -LIM.dipDb - rs[i];
@@ -73,7 +75,7 @@ const TUNER = (() => {
   // so a cut that is too wide for its bulge gets narrower, moves off the dip, or gets shallower.
   function polish(freqs, res, filters, lo) {
     // judged over the whole range the tuner works on; only the cuts at or below hiFrom are moved
-    const ix = freqs.map((f, i) => f >= lo && f <= LIM.fHi ? i : -1).filter(i => i >= 0), fx = ix.map(i => freqs[i]);
+    const ix = freqs.map((f, i) => f >= lo && f <= fHiNow ? i : -1).filter(i => i >= 0), fx = ix.map(i => freqs[i]);
     const cuts = filters.filter(fl => fl.kind !== 'lift' && fl.f <= LIM.hiFrom);
     if (!cuts.length) return filters;
     const start = cuts.map(fl => ({ ...fl })), base = sumDb(cuts, fx), r0 = ix.map((i, k) => res[i] - base[k]);
@@ -95,7 +97,7 @@ const TUNER = (() => {
           ['f', fl.f * Math.pow(2, 1 / 24)], ['f', fl.f / Math.pow(2, 1 / 24)],
           ['g', fl.g - 0.5], ['g', fl.g + 0.5], ['q', fl.q * 1.15], ['q', fl.q / 1.15]];
         tries.forEach(([k, v]) => {
-          if (k === 'f' && (oct(v, o.f) > 0.5 || v < lo || v > LIM.fHi)) return;
+          if (k === 'f' && (oct(v, o.f) > 0.5 || v < lo || v > fHiNow)) return;
           if (k === 'g' && (v > 0 || v < -cutLimit(fl.f))) return;
           if (k === 'q' && (v < 0.7 || v > qMax(fl.f))) return;
           const keep = fl[k]; fl[k] = v;
@@ -173,12 +175,13 @@ const TUNER = (() => {
 
   /** First correction from the measurement before tuning. */
   function first(ana) {
+    fHiNow = Math.min(LIM.fHi, ana.hiHz || 1e9);
     const freqs = ana.freqs, dips = dipsOf(ana), plan = { ch: {}, preamp: 0 };
     ['L', 'R'].forEach(c => {
       if (!ana.fr[c]) return;
       // below the mic's own limit (ana.lowHz, e.g. a phone) nothing is corrected
       const err = errOf(freqs, ana.fr[c]), lo = Math.max(lowEnd(freqs, ana.fr[c]), ana.lowHz || 30);
-      let filters = addCuts(freqs, err, [], lo, LIM.fHi, LIM.maxFilters);
+      let filters = addCuts(freqs, err, [], lo, fHiNow, LIM.maxFilters);
       filters = settle(freqs, err, filters);
       const lift = addLift(freqs, err, filters, lo, dips);
       if (lift) { filters.push(lift); filters = settle(freqs, err, filters); }
@@ -192,6 +195,7 @@ const TUNER = (() => {
 
   /** Next correction from a check measurement made with the current one switched on. */
   function refine(prev, ana) {
+    fHiNow = Math.min(LIM.fHi, ana.hiHz || 1e9);
     const freqs = ana.freqs, dips = dipsOf(ana), plan = JSON.parse(JSON.stringify(prev));
     ['L', 'R'].forEach(c => {
       const ch = plan.ch[c]; if (!ch || !ana.fr[c]) return;
@@ -206,7 +210,7 @@ const TUNER = (() => {
       // bulges that are still there get a filter of their own, while there is room
       const free = LIM.maxFilters - ch.filters.length;
       if (free > 0) {
-        const extra = addCuts(freqs, res, [], ch.lo, LIM.fHi, free).filter(n => ch.filters.every(fl => oct(fl.f, n.f) >= 1 / 6));
+        const extra = addCuts(freqs, res, [], ch.lo, fHiNow, free).filter(n => ch.filters.every(fl => oct(fl.f, n.f) >= 1 / 6));
         ch.filters.push(...settle(freqs, res, extra));
       }
       // what the next check should show: the measured response moved by every change made just now
