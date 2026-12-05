@@ -238,7 +238,7 @@ const ANALYSIS = (() => {
         const loud = d > 0 ? 'L' : 'R';
         issues.push({ kind: 'tune', t: d > 0 ? '왼쪽이 오른쪽보다 커요' : '오른쪽이 왼쪽보다 커요', target: [loud],
           why: '스피커 볼륨이나 거리 차이 때문일 수 있어요.', ev: `${loud}이 ${loud === 'L' ? 'R' : 'L'}보다 평균 ${r1(d)} dB 커요.`,
-          fix: `자동 튜닝이 ${loud}을 ${r1(d)} dB 낮춰 맞춰요.`, mark: { tab: 'fr', f: 700, ch: loud }, db: d });
+          fix: `자동 튜닝이 ${loud}을 ${r1(d)} dB 낮춰 맞춰요.`, mark: { tab: 'fr', f: 700, ch: loud }, db: d, type: 'balance' });
       }
     }
     if (takes.L && takes.R) {
@@ -248,7 +248,7 @@ const ANALYSIS = (() => {
         issues.push({ kind: 'tune', t: `${early === 'L' ? '왼쪽' : '오른쪽'} 소리가 먼저 도착해요`, target: [early],
           why: '듣는 자리가 한쪽 스피커에 더 가까워요.', ev: `${late} 소리가 ${early}보다 ${Math.abs(dt).toFixed(2)} ms(약 ${cm} cm) 늦게 도착해요.`,
           fix: `자동 튜닝이 ${early}을 ${Math.abs(dt).toFixed(2)} ms 늦춰 맞춰요. 의자를 가운데로 옮겨도 좋아요.`,
-          mark: { tab: 'ir', ch: late }, ms: dt });
+          mark: { tab: 'ir', ch: late }, ms: dt, type: 'arrival' });
       }
     }
     // bass dips: in the single speakers (room) or only when both play (the two speakers cancel each other there)

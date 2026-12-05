@@ -289,7 +289,17 @@ const TUNER = (() => {
 
   /** Which of the tuning problems from before are gone in the check measurement. */
   function fixed(before, after) {
-    const still = (it) => (after.issues || []).some(a => a.kind === 'tune' && (
+    const freqs = after.freqs, fr = after.fr || {}, ar = after.arrival || {};
+    const typeOf = (it) => it.type || (it.ms != null ? 'arrival' : !it.f && it.db != null && it.mark && it.mark.ch ? 'balance' : '');
+    const still = (it) => {
+      // level and timing: fixed only when the two speakers now match within the tuner's own goal
+      // (a gap that flipped to the other side is not fixed)
+      const ty = typeOf(it);
+      if (ty === 'balance') return !(fr.L && fr.R) || Math.abs(level(freqs, fr.L) - level(freqs, fr.R)) > LIM.balanceDb;
+      if (ty === 'arrival') return ar.L == null || ar.R == null || Math.abs(ar.R - ar.L) > LIM.arrivalMs;
+      return stillTune(it);
+    };
+    const stillTune = (it) => (after.issues || []).some(a => a.kind === 'tune' && (
       (it.f && a.f && oct(it.f, a.f) < 1 / 3) || (!it.f && a.t.slice(0, 4) === it.t.slice(0, 4))));
     return before.map((it, i) => [it, i]).filter(([it]) => it.kind === 'tune' && !still(it)).map(([, i]) => i);
   }

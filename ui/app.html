@@ -1693,6 +1693,10 @@ document.addEventListener('change', (e) => {
   fb.remove();
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;   // the shadows are drawn again only when something in the room moves
+  // the room is drawn only when something changes (see tick)
+  let need3D = true;
+  const dirty3D = () => { need3D = true; };
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
@@ -1713,8 +1717,28 @@ document.addEventListener('change', (e) => {
   const shadowy = (o, cast = true, recv = true) => { o.castShadow = cast; o.receiveShadow = recv; return o; };
   // downloaded models (CC BY 4.0, credited under the room view); the drawn shapes stay until a model arrives
   const gltfCache = {};
+  // the models (about 5 MB) wait until the room is first shown, or a moment after the app has opened,
+  // so they don't slow the start; the drawn shapes stand in until then
+  const modelJobs = [];
+  let modelsOn = false, modelT0 = 0, modelLeft = 0;
   function loadModel(url, use) {
     if (!THREE.GLTFLoader) return;
+    if (!modelsOn) { modelJobs.push([url, use]); return; }
+    fetchModel(url, use);
+  }
+  function startModels() {
+    if (modelsOn) return;
+    modelsOn = true; modelT0 = performance.now(); modelLeft = modelJobs.length;
+    modelJobs.splice(0).forEach(([u, f]) => fetchModel(u, f));
+  }
+  const modelDone = () => { dirty3D(); if (--modelLeft === 0) window.dispatchEvent(new CustomEvent('sfoh-models', { detail: Math.round(performance.now() - modelT0) })); };
+  if (!window.__TAURI__) setTimeout(startModels, 0);
+  else {
+    const soon = () => setTimeout(startModels, 1500);
+    if (window.SFOH_BOOTED) soon(); else window.addEventListener('sfoh-booted', soon, { once: true });
+    setTimeout(startModels, 6000);   // in case the start never reports back
+  }
+  function fetchModel(url, use) {
     // each model ships as a small script holding the .glb bytes in base64, then GLTFLoader parses it
     (gltfCache[url] = gltfCache[url] || new Promise((ok, no) => {
       const name = url.replace(/^.*\/|\.glb$/g, ''), el = document.createElement('script');
@@ -1730,7 +1754,8 @@ document.addEventListener('change', (e) => {
       document.head.appendChild(el);
     }))
       .then(sc => { try { use(sc); } catch (e) { console.warn('model setup failed', url, e); } })
-      .catch(() => console.warn('model load failed', url));
+      .catch(() => console.warn('model load failed', url))
+      .finally(modelDone);
   }
   // scale a model so that one axis has the given size, centred on the origin, inside a wrapper group
   function fitModel(o, size, axis) {
@@ -2273,6 +2298,7 @@ document.addEventListener('change', (e) => {
     const w = host.clientWidth, h = host.clientHeight; if (!w || !h) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2, 2400 / w));
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    dirty3D();
   }
   new ResizeObserver(resize).observe(host); resize();
 
@@ -2289,15 +2315,38 @@ document.addEventListener('change', (e) => {
     g.position.y = (1 - k) * 0.08;
   }
   const appEl = document.getElementById('app');
-  let t0 = performance.now(), wavePhase = 0, phoneMsg = '측정 대기 중';
+  let t0 = performance.now(), wavePhase = 0, phoneMsg = '측정 대기 중', sway = 0, shown = false, lastDraw = 0;
+  const micVis = [];
+  // eases an opacity toward its goal; true while it is still changing
+  const ease = (m, goal, k) => {
+    const d = goal - m.opacity;
+    if (Math.abs(d) < 0.004) { if (m.opacity === goal) return false; m.opacity = goal; return true; }
+    m.opacity += d * k; return true;
+  };
   function tick(now) {
+    requestAnimationFrame(tick);
     const dt = Math.min(0.05, (now - t0) / 1000); t0 = now;
+    // nothing to draw behind the logo screen and the menu
+    const vis = !appEl.classList.contains('splashing') && !appEl.classList.contains('menu-mode');
+    if (!vis) { shown = false; return; }
+    if (!shown) { shown = true; need3D = true; startModels(); }
+    let moving = false, shade = false, pulse = false;
     const M = scene3D(), shot = SHOTS[M.shot] || SHOTS.ready;
     const a = reduce ? 1 : 1 - Math.pow(0.06, dt);
-    camPos.lerp(shot[0], a); camTgt.lerp(shot[1], a);
+    const upGoal = M.top ? UP_TOP : UP_Y;
+    if (camPos.distanceToSquared(shot[0]) > 1e-8 || camTgt.distanceToSquared(shot[1]) > 1e-8 || camera.up.distanceToSquared(upGoal) > 1e-8) {
+      moving = true;
+      camPos.lerp(shot[0], a); camTgt.lerp(shot[1], a); camera.up.lerp(upGoal, a).normalize();
+      if (camPos.distanceToSquared(shot[0]) < 1e-8) camPos.copy(shot[0]);
+      if (camTgt.distanceToSquared(shot[1]) < 1e-8) camTgt.copy(shot[1]);
+      if (camera.up.distanceToSquared(upGoal) < 1e-8) camera.up.copy(upGoal);
+    }
+    // the slow camera sway only while a measurement plays; it fades out when the room is still
+    const swayGoal = !reduce && !M.top && M.active ? 1 : 0;
+    if (sway !== swayGoal) { sway += (swayGoal - sway) * Math.min(1, dt * 1.5); if (Math.abs(swayGoal - sway) < 0.002) sway = swayGoal; moving = true; }
+    if (sway) moving = true;
     camera.position.copy(camPos);
-    camera.up.lerp(M.top ? UP_TOP : UP_Y, a).normalize();
-    if (!reduce && !M.top) { camera.position.x += Math.sin(now / 4200) * 0.02; camera.position.y += Math.sin(now / 5300) * 0.01; }
+    if (sway) { camera.position.x += Math.sin(now / 4200) * 0.02 * sway; camera.position.y += Math.sin(now / 5300) * 0.01 * sway; }
     camera.lookAt(camTgt);
     groups.forEach(g => {
       const target = g.userData.from >= 6 ? (M.tri ? 1 : 0) : (M.reach >= g.userData.from ? 1 : 0);
@@ -2306,41 +2355,54 @@ document.addEventListener('change', (e) => {
       g.userData.settled = Math.abs(target - g.userData.k) < 0.001;
       if (g.userData.settled) g.userData.k = target;
       setOpacity(g, g.userData.k);
+      moving = shade = true;
     });
     // the mic model follows the chosen mic type
     measMic.visible = !S.type || (S.type === 'mic' && S.meas);
     handMic.visible = S.type === 'other' || (S.type === 'mic' && !S.meas);
     phone.visible = S.type === 'phone';
-    if (phoneMsg !== M.phone) { phoneMsg = M.phone; phoneScreen(phoneMsg); }
+    [measMic, handMic, phone].forEach((o, i) => { if (micVis[i] !== o.visible) { micVis[i] = o.visible; moving = shade = true; } });
+    if (phoneMsg !== M.phone) { phoneMsg = M.phone; phoneScreen(phoneMsg); moving = true; }
     // only the speaker being measured sounds; rings get faster as the sweep rises
     const isOn = (i) => M.active === 'LR' || M.active === (i ? 'R' : 'L');
     speakers.forEach((sp, i) => {
-      const on = isOn(i);
-      sp.userData.ledMat.color.set(on ? 0xffffff : 0x3ecf7a);
-      const gm = sp.userData.glow.material; gm.opacity += ((on ? 0.9 : 0) - gm.opacity) * 0.2; sp.userData.glow.visible = gm.opacity > 0.01;
+      const on = isOn(i), col = on ? 0xffffff : 0x3ecf7a;
+      if (sp.userData.ledMat.color.getHex() !== col) { sp.userData.ledMat.color.setHex(col); moving = true; }
+      const gm = sp.userData.glow.material;
+      if (ease(gm, on ? 0.9 : 0, 0.2)) moving = true;
+      sp.userData.glow.visible = gm.opacity > 0.01;
     });
     if (M.active) wavePhase += dt / (1.5 - 1.05 * M.prog);
     waves.forEach(w => {
       const on = !!M.active && !reduce && isOn(w.userData.ch);
+      if (!on && !w.visible) return;
       const p = (wavePhase + w.userData.phase) % 1, s = 0.07 + p * 0.3;
       w.scale.set(s, s, s); w.position.z = SPK_D / 2 + 0.015 + p * 0.45;
-      w.material.opacity += ((on ? Math.pow(1 - p, 1.5) * 0.5 : 0) - w.material.opacity) * 0.2;
+      ease(w.material, on ? Math.pow(1 - p, 1.5) * 0.5 : 0, 0.2);
       w.visible = w.material.opacity > 0.01;
+      moving = true;
     });
     // mic glows while it listens alone (room noise) or sends files
-    halo.material.opacity += ((M.focusMic ? 0.5 + 0.18 * Math.sin(now / 320) : 0) - halo.material.opacity) * 0.12;
+    if (M.focusMic) pulse = true;
+    if (ease(halo.material, M.focusMic ? 0.5 + 0.18 * Math.sin(now / 320) : 0, 0.12) && !M.focusMic) moving = true;
     halo.visible = halo.material.opacity > 0.01;
     halo.position.z = S.type === 'phone' ? -0.296 : -0.308;
     // "!" above the speaker whose measurement had a problem
-    warns.forEach((s, i) => {
+    warns.forEach((sw, i) => {
       const on = M.problem.includes('LR') || M.problem.includes(i ? 'R' : 'L');
-      s.material.opacity += ((on ? 0.85 + 0.15 * Math.sin(now / 300) : 0) - s.material.opacity) * 0.15;
-      s.visible = s.material.opacity > 0.01;
+      if (on) pulse = true;
+      if (ease(sw.material, on ? 0.85 + 0.15 * Math.sin(now / 300) : 0, 0.15) && !on) moving = true;
+      sw.visible = sw.material.opacity > 0.01;
     });
-    seatWarn.material.opacity += ((M.seat ? 0.85 + 0.15 * Math.sin(now / 300) : 0) - seatWarn.material.opacity) * 0.15;
+    if (M.seat) pulse = true;
+    if (ease(seatWarn.material, M.seat ? 0.85 + 0.15 * Math.sin(now / 300) : 0, 0.15) && !M.seat) moving = true;
     seatWarn.visible = seatWarn.material.opacity > 0.01;
-    if (!appEl.classList.contains('splashing') && !appEl.classList.contains('menu-mode')) renderer.render(scene, camera); // nothing to draw behind the logo screen
-    requestAnimationFrame(tick);
+    // a gently pulsing mark is drawn about 20 times a second; anything else that moves, every frame
+    const draw = need3D || moving || (pulse && now - lastDraw > 48);
+    if (!draw) return;
+    if (need3D || shade) renderer.shadowMap.needsUpdate = true;
+    need3D = false; lastDraw = now;
+    renderer.render(scene, camera);
   }
   requestAnimationFrame(tick);
 })();

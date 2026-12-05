@@ -83,7 +83,7 @@
 
   // the screen re-renders often; check the audio after each render
   const baseRender = render;
-  render = function () { baseRender.apply(this, arguments); sync(); phoneLowNote(); };
+  render = function () { baseRender.apply(this, arguments); sync(); phoneLowNote(); kick(); };
   // result screen: say why the lowest bass isn't judged with a phone
   function phoneLowNote() {
     if (key() !== 'result' || !phoneMic() || !ANA || !((ANA.lowMic || ANA.lowHz) > 30)) return;
@@ -619,6 +619,15 @@
     await invoke('eapo_write', { text });
     EAPO.applied = text;
   }
+  // Equalizer APO reads one config for every speaker it is switched on for. "Device:" limits what follows
+  // to the one speaker (its Windows id), and "Device: all" ends that, so other devices stay untouched.
+  // A PC where the id doesn't match (seen on the first tuning) writes without it from then on.
+  function scoped(text, guid) {
+    if (!text || !guid || store('sfoh-nodevice')) return text;
+    const pat = String(guid).replace(/[^\w{}.\-]/g, '');
+    return pat ? `Device: ${pat}\r\n${text}Device: all\r\n` : text;
+  }
+  const outGuid = () => (EAPO.st[devId[S.out]] || {}).guid || '';
   async function clearCorrection() {
     const dev = devId[S.out]; if (!dev) return;
     const st = EAPO.st[dev] || await eapoStatus(dev);
@@ -882,14 +891,25 @@
         phase(1);
         if (round === 1) await ensureEapo(devId[S.out]);
         if (!live()) return;
-        await writeCorrection(TUNER.text(plan));
+        await writeCorrection(scoped(TUNER.text(plan), outGuid()));
         Object.assign(TUNE, { plan, applied: true, amt: 1, pred: TUNER.predict(base, plan) });
         await wait(1500);                      // Equalizer APO picks the new file up by itself
         if (!live()) return;
         last = await check();
         if (!last) return;
         if (round === 1) {
-          const ok = TUNER.applied(base, last, plan);
+          let ok = TUNER.applied(base, last, plan);
+          // not heard with the speaker named: try once without the name before changing how Equalizer APO is attached
+          if (ok === false && !store('sfoh-nodevice') && outGuid()) {
+            store('sfoh-nodevice', '1');
+            await writeCorrection(TUNER.text(plan));
+            await wait(1500);
+            if (!live()) return;
+            const a = await check();
+            if (!a) return;
+            ok = TUNER.applied(base, a, plan);
+            if (ok === false) store('sfoh-nodevice', null); else last = a;
+          }
           if (ok === false) { last = await reattach(); if (!last) return; }
           else if (ok) store('sfoh-noapo-' + (EAPO.st[devId[S.out]]?.guid || devId[S.out]), null);
         }
@@ -921,7 +941,7 @@
     const after = TUNE.after ? TUNE.after.fr : TUNE.pred || {};
     PROF.forEach(p => p.cur = false);
     PROF.unshift({
-      name, date: new Date().toLocaleDateString('ko-KR'), dev: out ? out.name : '기본 출력 장치', cur: true,
+      name, date: new Date().toLocaleDateString('ko-KR'), dev: out ? out.name : '기본 출력 장치', guid: outGuid() || undefined, cur: true,
       plan: TUNE.applied ? TUNE.plan : null,
       before: { L: r2(TUNE.base.fr.L), R: r2(TUNE.base.fr.R) }, after: { L: r2(after.L), R: r2(after.R) },
       meas: keepAna(TUNE.base),
@@ -952,20 +972,40 @@
     bands.forEach(b => out.push(`Filter: ON PK Fc ${Math.round(b.f)} Hz Gain ${b.g.toFixed(1)} dB Q ${b.q.toFixed(2)}`));
     return out.join('\r\n') + '\r\n';
   }
+  // both go to the current profile's speaker only (see scoped)
   function soundText() {
     const c = curProf(), corr = EQ.corr && c && c.plan ? TUNER.text(c.plan) : '';
-    return corr + musicText();
+    return scoped(corr + musicText(), c && c.guid);
+  }
+  // profiles from before v0.14 have no speaker id: look it up once by the speaker's name
+  async function fillGuids() {
+    for (const p of PROF) {
+      if (p.guid || !p.dev) continue;
+      const o = OUTPUTS.find(d => d.name === p.dev), dev = o && devId[o.id];
+      if (!dev) continue;
+      const st = EAPO.st[dev] || await eapoStatus(dev);
+      if (st.guid) p.guid = st.guid;
+    }
   }
   let failAt = 0;
   function keepSound() {
     if (!loaded || !['menu', 'profiles', 'settings', 'done'].includes(key())) return;
     const want = soundText();
-    if (want === EAPO.applied || EAPO.writing || performance.now() - failAt < 5000) return;
+    if (want === EAPO.applied) return;
+    if (EAPO.writing) return;                                  // looked at again once that write ends
+    const left = 5000 - (performance.now() - failAt);
+    if (left > 0) { setTimeout(kick, left + 10); return; }     // a failed write is tried again after 5 s
     EAPO.writing = true;
     invoke('eapo_write', { text: want })
       .then(() => { EAPO.applied = want; EAPO.seen = true; })
       .catch(() => { failAt = performance.now(); })
-      .finally(() => { EAPO.writing = false; });
+      .finally(() => { EAPO.writing = false; kick(); });
+  }
+  // one save pass a short moment after something changed
+  let kickT = 0;
+  function kick() {
+    if (kickT) return;
+    kickT = setTimeout(() => { kickT = 0; keepEq(); keepSound(); keepSetup(); }, 40);
   }
 
   // ---------- music EQ and my presets: kept in the app's data folder ----------
@@ -1030,8 +1070,10 @@
     go(STEPS.indexOf(devId[S.out] ? 'input' : 'output'));
   }, true);
 
-  // dragging a point changes the EQ without a full redraw, so check a few times a second
-  setInterval(() => { keepEq(); keepSound(); keepSetup(); }, 40);
+  // saving follows changes: after each redraw and each input (dragging an EQ point changes it without a
+  // full redraw), batched to one save per 40 ms. Nothing runs while the app sits still.
+  ['input', 'change', 'keyup', 'pointerup'].forEach(t => window.addEventListener(t, kick, true));
+  window.addEventListener('pointermove', (e) => { if (e.buttons) kick(); }, true);
 
   async function loadProfiles() {
     try {
@@ -1062,16 +1104,27 @@
 
   // ---------- start: straight to the main menu once a profile exists ----------
   async function boot() {
-    await loadDevices();
-    await Promise.all([loadProfiles(), loadEq()]);
-    const setup = await loadSetup();
+    const t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
+    const T = {};
+    const timed = (k, p) => p.finally(() => { T[k] = ms(); });
+    const [, , , setup] = await Promise.all([timed('devices', loadDevices()), timed('profiles', loadProfiles()), timed('eq', loadEq()), timed('setup', loadSetup())]);
     setupLoaded = true;
+    let to = 'start';
     if (curProf() && setup && key() === 'start') {
       applySetup(setup);
       $('#app').classList.remove('splashing'); $('#splash').classList.add('out');
       S.reached = STEPS.indexOf('menu');
       go(STEPS.indexOf('menu'));
+      to = 'menu';
     }
+    window.SFOH_BOOTED = to;
+    window.dispatchEvent(new Event('sfoh-booted'));
+    kick();
+    fillGuids().then(kick).catch(() => {});
+    // start-up timing for finding slow PCs later: startup.log in the app's data folder
+    const log = (line) => invoke('log_startup', { line: `${new Date().toISOString()} ${line}` }).catch(() => {});
+    log(`ready ${Math.round(performance.now())}ms after page start (boot ${ms()}ms: devices ${T.devices}, profiles ${T.profiles}, eq ${T.eq}, setup ${T.setup}) -> ${to}`);
+    window.addEventListener('sfoh-models', (e) => log(`3D models ${Math.round(performance.now())}ms after page start (loading took ${e.detail}ms)`), { once: true });
     // still waiting for a restart from before (the mark is cleared once the PC has restarted)
     invoke('restart_pending').then(p => { if (p) restartLock(); }).catch(() => {});
   }
