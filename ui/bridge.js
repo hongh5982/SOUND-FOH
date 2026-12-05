@@ -503,6 +503,10 @@
         tailDb: x.tailDb == null ? null : +x.tailDb.toFixed(1), distDb: +x.distDb.toFixed(1), db: x.db.map(v => +v.toFixed(2)) };
     });
     out.freqs = freqs.map(f => +f.toFixed(1));
+    // the two speakers can't arrive this far apart in a room: the take is bad (mic moved, audio broke off)
+    const both = Object.assign({}, TAKES, takes);
+    if (both.L && both.R && Math.abs(both.R.arrivalMs - both.L.arrivalMs) > ANALYSIS.LIMITS.arrivalMaxMs)
+      throw new Error('왼쪽과 오른쪽 소리가 도착하는 시간이 너무 많이 달라요. 마이크가 움직였거나 녹음이 끊겼을 수 있어요. 마이크를 고정하고 다시 측정해 주세요.');
     // a re-measure only redoes some speakers: keep the last good take of the others
     Object.keys(takes).forEach(k => { TAKES[k] = takes[k]; });
     await showAnalysis(fs);

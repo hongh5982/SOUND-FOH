@@ -25,6 +25,10 @@ jobs:
       - name: Install Tauri CLI
         run: npm install
 
+      # The measurement and tuning code is run on simulated rooms and judged against what is true (about a minute).
+      - name: Check measurement and tuning code
+        run: node tests/check.js
+
       # Equalizer APO goes into the installer unchanged; the checksum makes sure it is the official file.
       - name: Download Equalizer APO 1.4.2
         shell: bash

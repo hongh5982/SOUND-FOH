@@ -30,7 +30,7 @@ const MEASURE = (() => {
       let pk = 0, hard = 0;
       for (let i = 0; i < chunk.length; i++) { const v = Math.abs(chunk[i]); if (v > pk) pk = v; if (v >= 0.99) hard++; }
       const sigDb = DSP.dbfs(DSP.rms(rec, Math.max(0, at(s.start)), Math.min(rec.length, at(s.start + s.len))));
-      const ir = DSP.deconvolve(chunk, sw, fs), p = DSP.peakIndex(ir, chunk.length);
+      const ir = DSP.deconvolve(chunk, sw, fs), p = arrivalIndex(ir, DSP.peakIndex(ir, chunk.length), fs);
       // a sound in the room (door, cough) while the speaker had stopped: the end of the quiet tail is well above the room noise
       let tailDb = null;
       if (tail) {
@@ -46,6 +46,17 @@ const MEASURE = (() => {
       };
     });
     return { fs, freqs, noiseDb, runs };
+  }
+  // Where the direct sound arrives. The strongest point of the impulse can be a wall reflection (a speaker close to
+  // a wall, or after bass was cut), which would read as a later arrival. So: the first point, up to 8 ms before the
+  // strongest one, that reaches ARRIVAL_FRAC of it, taken at the top of that first rise.
+  const ARRIVAL_FRAC = 0.35;
+  function arrivalIndex(ir, p0, fs) {
+    const m = Math.abs(ir[p0]), a = Math.max(0, p0 - Math.round(0.008 * fs));
+    let i = a; while (i < p0 && Math.abs(ir[i]) < ARRIVAL_FRAC * m) i++;
+    let p = i;
+    for (let k = i, e = Math.min(p0, i + Math.round(0.00025 * fs)); k <= e; k++) if (Math.abs(ir[k]) > Math.abs(ir[p])) p = k;
+    return p;
   }
   // the same sweep for every speaker: one array, so DSP.deconvolve keeps its spectrum between speakers
   let swMemo = null;
@@ -75,5 +86,5 @@ const MEASURE = (() => {
     const t = readTake(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), noiseFallback);
     return { t, sync: { rate, ppm: +al.ppm.toFixed(1), startS: +al.start.toFixed(3), clear: Math.round(al.clear), jumpMs: +al.jumpMs.toFixed(2) } };
   }
-  return { take, readTake, resample, distortion, TAIL_CHECK_S, EVENT_DB, DIST_DB };
+  return { take, readTake, resample, distortion, arrivalIndex, TAIL_CHECK_S, EVENT_DB, DIST_DB };
 })();

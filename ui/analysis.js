@@ -7,6 +7,7 @@ const ANALYSIS = (() => {
     dipMaxHz: 300,
     balanceDb: 1,       // left/right level difference
     arrivalMs: 0.2,     // left/right arrival difference (about 7 cm)
+    arrivalMaxMs: 5,    // more than this (about 1.7 m) can't be the room: the take is bad, measure again
     bassDecayS: 0.6,    // bass ringing longer than this, and
     bassDecayRatio: 1.5, // this many times the mid-band decay
     maxPeaks: 3, maxDips: 2,
@@ -241,9 +242,11 @@ const ANALYSIS = (() => {
           fix: `자동 튜닝이 ${loud}을 ${r1(d)} dB 낮춰 맞춰요.`, mark: { tab: 'fr', f: 700, ch: loud }, db: d, type: 'balance' });
       }
     }
+    let arrivalBad = false;
     if (takes.L && takes.R) {
       const dt = takes.R.arrivalMs - takes.L.arrivalMs;
-      if (Math.abs(dt) > LIMITS.arrivalMs) {
+      arrivalBad = Math.abs(dt) > LIMITS.arrivalMaxMs;
+      if (!arrivalBad && Math.abs(dt) > LIMITS.arrivalMs) {
         const late = dt > 0 ? 'R' : 'L', early = late === 'R' ? 'L' : 'R', cm = Math.round(Math.abs(dt) / 1000 * C * 100);
         issues.push({ kind: 'tune', t: `${early === 'L' ? '왼쪽' : '오른쪽'} 소리가 먼저 도착해요`, target: [early],
           why: '듣는 자리가 한쪽 스피커에 더 가까워요.', ev: `${late} 소리가 ${early}보다 ${Math.abs(dt).toFixed(2)} ms(약 ${cm} cm) 늦게 도착해요.`,
@@ -274,7 +277,7 @@ const ANALYSIS = (() => {
     }
     // tune problems first, then physical ones (numbers on the graphs follow this order)
     issues.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'tune' ? -1 : 1));
-    return { freqs: FREQS, fr, ph, irv, irMs: 10, decay, arrival, issues, ref, lowHz, lowMic, spkLow: Math.round(spkLow), hiHz, mic: mc ? mc.name : '' };
+    return { freqs: FREQS, fr, ph, irv, irMs: 10, decay, arrival, arrivalBad, issues, ref, lowHz, lowMic, spkLow: Math.round(spkLow), hiHz, mic: mc ? mc.name : '' };
   }
 
     // the problem shown when the swap is confirmed (put first among the things to change by hand)

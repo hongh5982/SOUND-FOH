@@ -812,6 +812,17 @@ resetRun();
 
 const $ = (s, r = document) => r.querySelector(s);
 const main = $('#main');
+// what the auto tuning changed, in words: how many bands per speaker, and the deepest cut of each
+function planBrief(plan) {
+  const out = { n: [], deep: [] };
+  ['L', 'R'].forEach(c => {
+    const ch = plan && plan.ch && plan.ch[c]; if (!ch) return;
+    out.n.push(`${c} ${ch.filters.length}곳`);
+    const cut = ch.filters.reduce((m, f) => (f.g < (m ? m.g : 0) ? f : m), null);
+    if (cut) out.deep.push(`${c} ${Math.round(cut.f)} Hz ${Math.abs(cut.g).toFixed(1)} dB`);
+  });
+  return out;
+}
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const active = () => ['noise', 'sweep', 'xfer', 'gap'].includes(RUN.sub);
 const fmtHz = (f) => f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 1 : 2) + '<small>kHz</small>' : Math.round(f) + '<small>Hz</small>';
@@ -1154,6 +1165,7 @@ const VIEWS = {
       <div class="prof">${name}<span class="meta">${date} 저장 · ${esc(dev)}</span></div>
       <div class="rows">
         <div class="r"><span class="t">보정한 문제</span><span class="v ok">${fixed}개</span></div>
+        ${TUNE.applied && TUNE.plan ? `<div class="r"><span class="t">조정한 대역</span><span class="v">${planBrief(TUNE.plan).n.join(' · ')}</span></div>` : ''}
         <div class="r"><span class="t">직접 바꿔야 할 문제</span><span class="v ${physN ? 'warn' : ''}">${physN}개</span></div>
       </div>
       <div class="graph">${tuneGraph()}<div class="legend"><span><i class="lg-b"></i>튜닝 전</span>${TUNE.amt > 0 ? '<span><i class="lg-a"></i>튜닝 후</span>' : ''}</div></div>
@@ -1271,6 +1283,7 @@ const VIEWS = {
         ${stat('좌우 음량 차이', st.bal, f1, 'dB', '0에 가까울수록 좋아요')}
         ${stat('도착 시간 차이', st.arr, f2, 'ms', '0에 가까울수록 좋아요')}
       </div>
+      ${has && p.plan ? `<p class="hint">자동 튜닝이 조정한 대역: ${planBrief(p.plan).n.join(' · ')}.${planBrief(p.plan).deep.length ? ` 가장 크게 낮춘 곳은 ${planBrief(p.plan).deep.join(', ')}이에요.` : ''}</p>` : ''}
       ${ISSUES.length ? `<section class="grp"><h2 class="grp-h">찾은 문제 <span class="cnt">${ISSUES.length}</span></h2><div class="issues">${ISSUES.map(card).join('')}</div></section>` : '<p class="hint">큰 문제가 없었어요.</p>'}
       ${more}
     </div>

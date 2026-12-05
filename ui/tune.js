@@ -16,6 +16,7 @@ const TUNER = (() => {
     doneDb: 2,          // finished when no bulge is bigger than this,
     balanceDb: 0.5,     // the speakers are this close in level,
     arrivalMs: 0.1,     // and this close in time
+    delayMaxMs: 5,      // never hold a speaker back more than this (about 1.7 m)
     fHi: 12000, boostLo: 250, boostHi: 8000,   // below 250 Hz a gap is almost always the room, so it is never lifted
   };
   // highest frequency the tuner may correct; a mic whose graph ends earlier lowers it (set per measurement)
@@ -187,7 +188,7 @@ const TUNER = (() => {
       filters = polish(freqs, res, filters, lo);
       plan.ch[c] = { filters, gain: 0, delay: 0, lo };
     });
-    match(plan, ana);
+    match(plan, ana, null);
     return finish(plan, freqs);
   }
 
@@ -217,22 +218,28 @@ const TUNER = (() => {
       ch.filters = polish(freqs, next, ch.filters, ch.lo);
       void dips;
     });
-    match(plan, ana);
+    match(plan, ana, prev);
     return finish(plan, freqs);
   }
 
-  // level and arrival time between the speakers, from what was just measured
-  function match(plan, ana) {
+  // level and arrival time between the speakers, from what was just measured.
+  // The filters change each speaker's own level too (a cut at 200-500 Hz lowers its 200 Hz-2 kHz level); that
+  // change is counted, so the two speakers still match once the new filters are on.
+  // prev: the plan that was on during the measurement (null: no correction was on).
+  function match(plan, ana, prev) {
     const L = plan.ch.L, R = plan.ch.R;
     if (!L || !R) return;
-    const d = level(ana.freqs, ana.fr.L) - level(ana.freqs, ana.fr.R);
+    const grid = ana.freqs, chLevel = (ch) => level(grid, sumDb(ch.filters, grid));
+    const was = (c) => prev && prev.ch[c] ? level(grid, sumDb(prev.ch[c].filters, grid)) : 0;
+    const d = level(grid, ana.fr.L) - level(grid, ana.fr.R) + (chLevel(L) - was('L')) - (chLevel(R) - was('R'));
     L.gain -= d / 2; R.gain += d / 2;
     const top = Math.max(L.gain, R.gain); L.gain -= top; R.gain -= top;   // only ever turn down
     const a = ana.arrival || {};
-    if (a.L != null && a.R != null) {
+    if (a.L != null && a.R != null && !ana.arrivalBad) {
       const dt = a.R - a.L;                                                 // > 0: R arrives later, so hold L back
       if (Math.abs(dt) >= 0.05) { L.delay += dt; }
       const low = Math.min(L.delay, R.delay); L.delay = Math.max(0, L.delay - low); R.delay = Math.max(0, R.delay - low);
+      L.delay = Math.min(L.delay, LIM.delayMaxMs); R.delay = Math.min(R.delay, LIM.delayMaxMs);
     }
   }
 
@@ -253,8 +260,10 @@ const TUNER = (() => {
     for (const c of ['L', 'R']) {
       if (!ana.fr[c]) continue;
       const res = errOf(freqs, ana.fr[c]), lo = plan && plan.ch[c] ? plan.ch[c].lo : 30;
-      // above hiFrom the tuner only trims a little, so the stop rule looks below it
-      const worst = Math.max(...res.filter((_, i) => freqs[i] >= lo && freqs[i] <= LIM.hiFrom));
+      // above hiFrom the tuner only trims a little, so the stop rule looks below it. A bulge narrower than a
+      // third of an octave is below what EQ can follow with 6 filters (and moves with the seat), so it doesn't count.
+      const rs = smooth(freqs, res, 1 / 6);
+      const worst = Math.max(...rs.filter((_, i) => freqs[i] >= lo && freqs[i] <= LIM.hiFrom));
       if (worst > LIM.doneDb) return false;
       if (plan && plan.ch[c] && digger(freqs, res, plan.ch[c].filters, lo)) return false;
     }
