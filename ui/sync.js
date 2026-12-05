@@ -1,11 +1,12 @@
-// ---- Lining a phone recording up with the PC's clock ----
-// The phone records on its own clock: it starts at an unknown moment, may run at another sample rate,
-// and its crystal is off from the PC's by up to a few hundred ppm. The PC plays a short chirp from both
-// speakers at the start, before each sweep and at the end (see sync_chirp in audio.rs). The first and the
-// last chirp give how fast the phone's clock runs; the chirp before each sweep places that sweep, so a
-// moment of audio the phone lost between sweeps doesn't move one speaker against the other.
-// The recording is then resampled onto the PC's clock, so the rest of the analysis can treat it like a
-// take from a mic plugged into the PC (offset 0, same sample rate).
+// ---- Lining a recording up with the speakers' clock ----
+// The mic records on its own clock: a phone starts at an unknown moment and may run at another sample rate,
+// and any mic that is not the speakers' own device (a phone, a USB mic) has a crystal that is off from the
+// speakers' by up to a few hundred ppm. Over a whole measurement that would move R against L by a few tenths
+// of a millisecond. So every take plays a short chirp from the left speaker at the start, before each sweep
+// and at the end (see sync_chirp in audio.rs). The first and the last chirp give how fast the mic's clock runs;
+// the chirp before each sweep places that sweep, so a moment of lost audio between sweeps can't shift one
+// speaker against the other. The recording is then resampled onto the speakers' clock, so the rest of the
+// analysis can treat it like a take with offset 0 and the same sample rate.
 const SYNC = (() => {
   const SECS = 0.25, F1 = 500, F2 = 10000;
 
@@ -89,7 +90,8 @@ const SYNC = (() => {
     const s0 = syncs.find(s => s.phase === 'start'), s1 = syncs.find(s => s.phase === 'end');
     if (!s0 || !s1) throw new Error('기준음이 없는 측정이에요.');
     const fs = L.out_rate, D = s1.start - s0.start, nominal = rate / fs, m = chirp(rate);
-    const quiet = '휴대폰이 기준음을 잘 듣지 못했어요. 소리를 조금 키우거나 휴대폰을 스피커 쪽으로 옮긴 뒤 다시 측정해 주세요.';
+    // the mic stays at the listening seat (never tell people to move it closer); only the level may change
+    const quiet = '마이크가 기준음을 잘 듣지 못했어요. 출력 레벨을 조금 올린 뒤 다시 측정해 주세요.';
     // the first chirp: within the first seconds of the recording
     const a = locate(rec, 0, Math.min(rec.length, (s0.start / fs + 10) * rate), m, true);
     if (!a || a.clear < 8) throw new Error(quiet);
@@ -99,7 +101,7 @@ const SYNC = (() => {
     if (!b || b.clear < 8) throw new Error(quiet);
     const ratio = (b.pos - a.pos) / D;            // phone samples per PC sample
     const ppm = (ratio / nominal - 1) * 1e6;
-    if (!(Math.abs(ppm) < maxPpm)) throw new Error('휴대폰 녹음의 시간이 맞지 않아요. 다시 측정해 주세요.');
+    if (!(Math.abs(ppm) < maxPpm)) throw new Error('녹음의 시간이 맞지 않아요. 다시 측정해 주세요.');
     // every chirp starts its own stretch of the program: the stretch is placed from where that chirp was heard
     let jump = 0;
     const marks = syncs.map(s => {

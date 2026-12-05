@@ -86,13 +86,13 @@
   render = function () { baseRender.apply(this, arguments); sync(); phoneLowNote(); };
   // result screen: say why the lowest bass isn't judged with a phone
   function phoneLowNote() {
-    if (key() !== 'result' || !phoneMic() || !ANA || !(ANA.lowHz > 30)) return;
+    if (key() !== 'result' || !phoneMic() || !ANA || !((ANA.lowMic || ANA.lowHz) > 30)) return;
     const body = document.querySelector('#main .body') || document.querySelector('#main');
     if (!body || body.querySelector('.phone-low')) return;
     const p = document.createElement('p');
     p.className = 'phone-low';
     p.style.cssText = 'color:#8a8a8a;font-size:14px;line-height:1.5;margin:12px 0 0';
-    p.textContent = `휴대폰 마이크는 ${ANA.lowHz} Hz 아래의 아주 낮은 저음을 정확히 듣지 못해서, 그 아래는 문제 찾기와 튜닝에서 뺐어요.`;
+    p.textContent = `휴대폰 마이크는 ${ANA.lowMic || ANA.lowHz} Hz 아래의 아주 낮은 저음을 정확히 듣지 못해서, 그 아래는 문제 찾기와 튜닝에서 뺐어요.`;
     body.appendChild(p);
   }
 
@@ -269,18 +269,20 @@
     RUN.sub = 'stopped'; stopLoop(); render(); note(msg);
   }
 
-  // the take's settings: the phone records by itself, so the PC only plays (with the sync chirps)
+  // the take's settings: the phone records by itself, so the PC only plays. Every take carries the short sync
+  // chirps (start, before each sweep, end): they line the recording up with the speakers' clock, also for a USB
+  // mic whose clock runs a little off the speakers' (ui/sync.js)
   const takeArgs = (phases) => phoneMic()
     ? { output: devId[S.out], input: '', channel: 0, phases, level: Math.max(0, Math.min(1, S.outLvl / 100)), sync: true }
-    : { output: devId[S.out], input: devId[S.inp], channel: chIndex(), phases, level: Math.max(0, Math.min(1, S.outLvl / 100)) };
+    : { output: devId[S.out], input: devId[S.inp], channel: chIndex(), phases, level: Math.max(0, Math.min(1, S.outLvl / 100)), sync: true };
   const micReady = () => phoneMic() ? PH.connected && PH.state !== 'idle' && PH.state !== 'error' : devId[S.inp] && chIndex() >= 0;
 
-  async function startTake(list) {
+  async function startTake(list, quick) {
     if (!devId[S.out] || !micReady()) return fail(phoneMic() ? PHONE_GONE : '출력 장치와 마이크를 먼저 골라 주세요.');
     Object.assign(TAKE, { on: true, layout: null, played: 0, done: false, err: null, meter: -120, t0: performance.now(), busy: false, finishing: false, noisePeak: -120, phone: phoneMic(), rid: 0 });
     try {
       await clearCorrection();      // measure the speakers as they are, without Sound FOH's correction
-      await countdown('측정 시작까지');
+      if (!quick) await countdown('측정 시작까지');
       if (!TAKE.on) return;
       if (TAKE.phone) TAKE.rid = await phoneBegin(() => TAKE.on);
       if (!TAKE.on) return;
@@ -291,17 +293,17 @@
   }
 
   const baseStartRun = startRun;
-  // step 1 of the shake check: a full run measures every speaker twice (the second result replaces the first)
-  const passesOf = (list) => [...list, ...list.filter(k => k !== 'noise')];
-  startRun = function (list, retry) {
-    if (retry) RUN.round++; else { resetRun(); Object.keys(TAKES).forEach(k => delete TAKES[k]); list = passesOf(list); }
+  // a full run: room noise, L, R (one pass each; the movement check is done by the tuning's check measurement).
+  // quick: the extra L+R take when the analysis suspects swapped speaker wires (no countdown)
+  startRun = function (list, retry, quick) {
+    if (retry) RUN.round++; else { resetRun(); resetTune(); Object.keys(TAKES).forEach(k => delete TAKES[k]); }
     RUN.queue = list; RUN.qi = 0; RUN.accepted = false;
     list.forEach(k => Object.assign(RUN.res[k], { state: 'wait', peak: -99, clip: false, event: false, db: null, snr: null, fr: null, shake: false }));
     S.step = STEPS.indexOf('run'); S.reached = Math.max(S.reached, S.step);
     RUN.sub = 'gap'; RUN.prog = 0;
     TAKE.layout = null;
     render();
-    startTake(list);
+    startTake(list, quick);
   };
   // "이어서 측정" starts a new take from the step that was stopped (room noise is checked again)
   const baseBeginPhase = beginPhase;
@@ -401,33 +403,53 @@
       invoke('measure_stop');
     }
     TAKE.on = false;
-    RUN.sub = 'done'; render();
-    try {
-      analyse(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), { rate: got.rate, ppm: +al.ppm.toFixed(1), startS: +al.start.toFixed(3), clear: Math.round(al.clear), jumpMs: +al.jumpMs.toFixed(2) });
-    } catch (e) {
-      return fail('측정 결과를 계산하지 못했어요: ' + e);
-    }
-    if (key() === 'run' && RUN.sub === 'done') go(STEPS.indexOf('check'));
+    await afterTake(al, got.rate, L);
   }
 
   async function finish() {
     TAKE.finishing = true;
     RUN.queue.forEach(k => { RUN.res[k].state = 'done'; });
     RUN.sub = 'done'; stopLoop(); render();
+    const L = TAKE.layout;
+    let al, rate;
     try {
       const buf = await invoke('measure_take');
-      const st = await invoke('measure_status');
-      analyse(new Float32Array(buf), st.offset);
+      rate = L.in_rate;
+      al = SYNC.align(new Float32Array(buf), rate, L);
     } catch (e) {
-      return fail('측정 결과를 계산하지 못했어요: ' + e);
+      return fail(errText(e));
     } finally {
       TAKE.on = false; invoke('measure_stop');
     }
-    if (key() === 'run' && RUN.sub === 'done') go(STEPS.indexOf('check'));
+    await afterTake(al, rate, L);
   }
+
+  // a take lined up on the speakers' clock: analyse it, then go on (window.measured in app.html decides where)
+  async function afterTake(al, rate, L) {
+    RUN.sub = 'done'; render();
+    await wait(30);                // let "결과를 확인하는 중…" show before the analysis runs
+    try {
+      analyse(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), syncInfo(al, rate));
+    } catch (e) {
+      return fail('측정 결과를 계산하지 못했어요: ' + e);
+    }
+    if (key() !== 'run' || RUN.sub !== 'done') return;
+    const lr = RUN.queue.includes('LR');
+    // swapped wires? only a hint from L and R; one more short take with both speakers settles it
+    if (!lr && !evaluate().problems.length && ANALYSIS.polaritySuspect(TAKES, ANA_FS)) return startRun(['LR'], true, true);
+    if (lr && ANALYSIS.polarityConfirmed(ANA)) {
+      // the bass hole when both play is the swapped wire itself: show that one cause instead
+      const keep = ANA.issues.filter(it => !(it.kind === 'phys' && /^L\+R /.test(it.ev)));
+      keep.push(ANALYSIS.polarityIssue());
+      ANA.issues = keep; ISSUES.length = 0; keep.forEach(it => ISSUES.push(it));
+    }
+    measured();
+  }
+  const syncInfo = (al, rate) => ({ rate, ppm: +al.ppm.toFixed(1), startS: +al.start.toFixed(3), clear: Math.round(al.clear), jumpMs: +al.jumpMs.toFixed(2) });
 
   // the shake check: how far two responses of the same speaker differ, in dB, 200 Hz to 5 kHz.
   // A steady level change is left out (it is not a movement), so only the shape of the difference counts.
+  // The tuning's check measurement is compared with the first one after taking the correction's own change off.
   const SHAKE_DB = 1.5; // starting value; tune on a real PC (still hold ~0.2 dB, moved ~2.5 dB)
   function shakeDiff(a, b, freqs) {
     const d = [];
@@ -449,7 +471,7 @@
     const fs = L.out_rate;
     if (L.in_rate !== fs) { rec = resample(rec, L.in_rate, fs); offset = Math.round(offset * fs / L.in_rate); }
     const at = (s) => offset + s;   // program sample -> recording sample (same clock offset for the whole take)
-    const sw = DSP.sweep(fs, 5, 20, 20000, L.sweep_amp);
+    const sw = sweepOf(fs, L.sweep_amp);
     const freqs = DSP.logFreqs(240, 20, 20000), margin = Math.round(0.05 * fs);
     const nz = L.segs.find(s => s.kind === 'noise');
     let noiseDb = null;
@@ -457,31 +479,58 @@
       const a = Math.max(0, at(nz.start + Math.round(0.25 * fs))), b = Math.min(rec.length, at(nz.start + nz.len));
       noiseDb = DSP.dbfs(DSP.rms(rec, a, b));
     }
-    const nDb = noiseDb ?? noiseFallback ?? -90, runs = {}, runs2 = {}, seen = {};
+    const nDb = noiseDb ?? noiseFallback ?? -90, runs = {};
     L.segs.filter(s => s.kind === 'sweep').forEach(s => {
-      // the first pass of a speaker goes to runs, the second pass to runs2 (for the shake check)
-      const pass = seen[s.phase] = (seen[s.phase] || 0) + 1, dst = pass === 1 ? runs : runs2;
-      const tail = L.segs.find(t => t.kind === 'tail' && t.phase === s.phase);
+      const dst = runs;
+      const tail = L.segs.find(t => t.kind === 'tail' && t.phase === s.phase && t.start >= s.start);
       const a = Math.max(0, at(s.start) - margin), b = Math.min(rec.length, at(s.start + s.len + (tail ? tail.len : 0)));
       const chunk = rec.subarray(a, b);
       let pk = 0, hard = 0;
       for (let i = 0; i < chunk.length; i++) { const v = Math.abs(chunk[i]); if (v > pk) pk = v; if (v >= 0.99) hard++; }
       const sigDb = DSP.dbfs(DSP.rms(rec, Math.max(0, at(s.start)), Math.min(rec.length, at(s.start + s.len))));
       const ir = DSP.deconvolve(chunk, sw, fs), p = DSP.peakIndex(ir, chunk.length);
+      // a sound in the room (door, cough) while the speaker had stopped: the end of the quiet tail is well above the room noise
+      let tailDb = null;
+      if (tail) {
+        const t1 = Math.min(rec.length, at(tail.start + tail.len)), t0 = Math.max(0, t1 - Math.round(TAIL_CHECK_S * fs));
+        if (t1 - t0 > fs * 0.2) tailDb = DSP.dbfs(DSP.rms(rec, t0, t1));
+      }
+      const distDb = distortion(ir, p, fs);
       dst[s.phase] = {
         ir, peak: p, peakDb: DSP.dbfs(pk), clip: hard >= 3, snr: sigDb - nDb,
+        event: tailDb != null && noiseDb == null && noiseFallback == null ? false : tailDb != null && tailDb > nDb + EVENT_DB,
+        tailDb, distDb, dist: distDb > DIST_DB,
         delayMs: (p - (at(s.start) - a)) / fs * 1000, db: DSP.response(ir, fs, p, freqs, { smooth: 6 }),
       };
     });
-    return { fs, freqs, noiseDb, runs, runs2 };
+    return { fs, freqs, noiseDb, runs };
+  }
+  // the same sweep for every speaker: one array, so DSP.deconvolve keeps its spectrum between speakers
+  let swMemo = null;
+  function sweepOf(fs, amp) {
+    if (!swMemo || swMemo.fs !== fs || swMemo.amp !== amp) swMemo = { fs, amp, sw: DSP.sweep(fs, 5, 20, 20000, amp) };
+    return swMemo.sw;
+  }
+  // quality limits for one sweep (starting values, to be tuned on real PCs)
+  const TAIL_CHECK_S = 0.7;  // the last part of the quiet tail, where the room has long gone quiet
+  const EVENT_DB = 10;       // ... this much above the room noise is a sound that came in
+  const DIST_DB = -20;       // the speaker's 2nd + 3rd harmonics this close to the main answer (10 %) = played too loud
+  // The exponential sweep puts the speaker's k-th harmonic L*ln(k) ahead of the main impulse (Farina): 0.50 s for
+  // the 2nd, 0.80 s for the 3rd. In the deconvolved result they sit at the far end. Their energy against the
+  // main one, in dB (2nd: a driver pushed hard; 3rd: clipping).
+  function distortion(ir, p, fs) {
+    const N = ir.length, Lsw = 5 / Math.log(1000), a = Math.round(0.002 * fs), b = Math.round(0.02 * fs);
+    const energy = (c) => { let e = 0; for (let i = -a; i < b; i++) { const v = ir[((c + i) % N + N) % N]; e += v * v; } return e; };
+    const e1 = energy(p), eh = energy(p - Math.round(Lsw * Math.LN2 * fs)) + energy(p - Math.round(Lsw * Math.log(3) * fs));
+    return e1 > 0 ? 10 * Math.log10(eh / e1 + 1e-12) : -120;
   }
 
   function analyse(rec, offset, L = TAKE.layout, phone = null) {
     const t = readTake(rec, offset, L, RUN.res.noise.db), fs = t.fs, freqs = t.freqs;
     // timing: how long after the recording started the speaker sound started (ms), kept with the saved run
     const out = { when: new Date().toISOString(), outRate: L.out_rate, inRate: L.in_rate, level: S.outLvl, offset, startMs: +(offset / L.in_rate * 1000).toFixed(1), runs: {} };
-    // phone mic: its sample rate, how far its clock was off (ppm) and when the first sync chirp arrived
-    if (phone) out.phone = phone;
+    // the mic's sample rate, how far its clock was off (ppm) and when the first sync chirp arrived
+    if (phone) { out.sync = phone; if (phoneMic()) out.phone = phone; }
     if (t.noiseDb != null) {
       RUN.res.noise.db = t.noiseDb; RUN.res.noise.state = 'done';
       out.noiseDb = +t.noiseDb.toFixed(1);
@@ -489,24 +538,17 @@
     const takes = {};
     Object.entries(t.runs).forEach(([ph, x]) => {
       const r = RUN.res[ph];
-      Object.assign(r, { state: 'done', peak: x.peakDb, clip: x.clip, event: false, snr: x.snr, delayMs: x.delayMs, fr: { freqs, db: x.db } });
+      // played too loud counts as distorted, the same as clipping: the level has to come down
+      Object.assign(r, { state: 'done', peak: x.peakDb, clip: x.clip || x.dist, event: x.event, snr: x.snr, delayMs: x.delayMs, fr: { freqs, db: x.db }, shake: false });
       takes[ph] = { ir: x.ir, peak: x.peak, arrivalMs: x.delayMs };
-      out.runs[ph] = { peakDb: +x.peakDb.toFixed(1), clip: x.clip, snr: +x.snr.toFixed(1), delayMs: +x.delayMs.toFixed(2), db: x.db.map(v => +v.toFixed(2)) };
+      out.runs[ph] = { peakDb: +x.peakDb.toFixed(1), clip: x.clip, snr: +x.snr.toFixed(1), delayMs: +x.delayMs.toFixed(2),
+        tailDb: x.tailDb == null ? null : +x.tailDb.toFixed(1), distDb: +x.distDb.toFixed(1), db: x.db.map(v => +v.toFixed(2)) };
     });
     out.freqs = freqs.map(f => +f.toFixed(1));
-    // shake check: the same speaker measured twice should give the same response; the second pass is kept
-    // only for comparison and the first one is still the saved result
-    out.shake = {};
-    Object.keys(t.runs2 || {}).forEach(ph => {
-      if (!t.runs[ph]) return;
-      const d = shakeDiff(t.runs[ph].db, t.runs2[ph].db, freqs);
-      out.shake[ph] = +d.toFixed(2);
-      RUN.res[ph].shake = d > SHAKE_DB;
-    });
     // a re-measure only redoes some speakers: keep the last good take of the others
     Object.keys(takes).forEach(k => { TAKES[k] = takes[k]; });
     showAnalysis(fs);
-    out.mic = ANA.mic || '';
+    out.mic = ANA.mic || ''; out.spkLow = ANA.spkLow;
     out.issues = ISSUES.map(it => ({ kind: it.kind, t: it.t, ev: it.ev }));
     out.decay = ANA.decay; out.arrival = ANA.arrival;
     invoke('save_measurement', { json: JSON.stringify(out) }).catch(() => {});
@@ -515,7 +557,9 @@
 
   // ---------- results: problems and graphs from the real takes ----------
   const TAKES = {};
+  let ANA_FS = 48000;
   function showAnalysis(fs) {
+    ANA_FS = fs;
     ANA = ANALYSIS.run(TAKES, fs, micOpts());
     ISSUES.length = 0;
     ANA.issues.forEach(it => ISSUES.push(it));
@@ -718,11 +762,11 @@
     const live = () => TUNE.id === id && tuneAlive();
     CHECK.on = true;
     try {
-      await countdown('확인 측정까지');
-      if (!live()) return null;
+      // no countdown: the check follows the measurement and the correction straight away
       const phone = phoneMic();
       if (phone) { if (!micReady()) throw new Error(PHONE_GONE); CHECK.rid = await phoneBegin(live); if (!live()) return null; }
-      const L = await invoke('measure_start', takeArgs(['noise', 'L', 'R']));
+      // L and R only: the room noise from the first measurement is used again
+      const L = await invoke('measure_start', takeArgs(['L', 'R']));
       const t0 = performance.now(), limit = L.total / L.out_rate * 1000 + 6000;
       for (;;) {
         await wait(120);
@@ -738,8 +782,9 @@
           return readTake(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), RUN.res.noise.db);
         }
         if (st.done) {
-          const buf = await invoke('measure_take'), st2 = await invoke('measure_status');
-          return readTake(new Float32Array(buf), st2.offset, L, RUN.res.noise.db);
+          const buf = await invoke('measure_take');
+          const al = SYNC.align(new Float32Array(buf), L.in_rate, L);
+          return readTake(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), RUN.res.noise.db);
         }
         if (st.played === 0 && performance.now() - t0 > 4000) throw new Error('스피커로 소리를 보낼 수 없어요.');
         if (performance.now() - t0 > limit) throw new Error('마이크 소리가 들어오지 않아요.');
@@ -772,6 +817,14 @@
     const phase = (ph) => { TUNE.ph = ph; TUNE.t0 = performance.now(); TUNE.prog = 0; render(); };
     const base = TUNE.base, issues = ISSUES.slice();
     let plan = null, last = base;
+    // Did the mic or the person move between the first measurement and this check? With the correction's own
+    // change taken off, each speaker should measure as it did before.
+    const moved = (a) => ['L', 'R'].some(c => {
+      if (!base.fr[c] || !a.fr[c] || !plan.ch[c]) return false;
+      const s = TUNER.sumDb(plan.ch[c].filters, base.freqs), want = base.fr[c].map((v, i) => v + s[i]);
+      return shakeDiff(a.fr[c], want, base.freqs) > SHAKE_DB;
+    });
+    const MOVED = '측정하는 동안 마이크나 몸이 움직였어요. 마이크를 고정하고 처음부터 다시 측정해 주세요.';
     const check = async () => {
       phase(2);
       if (DEV_USED) {
@@ -824,7 +877,7 @@
       for (let round = 1; round <= TMAX; round++) {
         TUNE.round = round; phase(0);
         plan = round === 1 ? TUNER.first(base) : TUNER.refine(plan, last);
-        await wait(round === 1 ? 900 : 600);
+        await wait(300);                       // long enough to see the step; the calculation itself takes a few ms
         if (!live()) return;
         phase(1);
         if (round === 1) await ensureEapo(devId[S.out]);
@@ -840,12 +893,13 @@
           if (ok === false) { last = await reattach(); if (!last) return; }
           else if (ok) store('sfoh-noapo-' + (EAPO.st[devId[S.out]]?.guid || devId[S.out]), null);
         }
+        if (!DEV_USED && moved(last)) { TUNE.shake = true; throw new Error(MOVED); }
         TUNE.after = last;
         TUNE.done = TUNER.fixed(issues, last);
         console.log('tune round', round, TUNER.text(plan), last);
         if (TUNER.good(last, plan)) break;
       }
-      TUNE.sub = 'done'; stopLoop(); render();
+      stopLoop(); finishTune();
     } catch (e) {
       if (TUNE.id !== id) return;
       // put back what was there before, so a failed tuning changes nothing

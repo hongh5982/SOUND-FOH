@@ -245,6 +245,8 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .titem .t { font-weight: 600; font-size: 15px; }
 .titem .v { font-size: 14px; font-weight: 700; color: var(--sub); }
 .titem .v.ok { color: var(--ok); }
+.issue-h .tv { flex: none; font-size: 14px; font-weight: 700; color: var(--sub); }
+.issue-h .tv.ok { color: var(--ok); }
 /* Done + profile */
 .prof { background: var(--surface); border-radius: 20px; padding: 18px 20px; display: grid; gap: 6px; }
 .pname { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
@@ -558,7 +560,9 @@ const PH = {
   R: { name: '오른쪽 스피커', short: 'R', dur: 6000 },
   LR: { name: '양쪽 스피커', short: 'L+R', dur: 6000 },
 };
-const ORDER = ['noise', 'L', 'R', 'LR'], SWEEPS = ['L', 'R', 'LR'];
+// a measurement: room noise, then each speaker once. L+R (both together) is measured only when the analysis
+// suspects one speaker's wires are swapped (bridge.js); it is not used for tuning.
+const ORDER = ['noise', 'L', 'R'], SWEEPS = ['L', 'R'];
 // Real analysis from the app (analysis.js) once a measurement is done; null = show the example data below.
 let ANA = null;
 // example analysis for the mockup (values are made up); replaced in place by the real problems
@@ -665,7 +669,7 @@ const TMAX = 3, TPH = [['calc', '보정값 계산', 1500], ['apply', '적용', 1
 const TAMT = [0.6, 0.85, 0.95];          // how much of the EQ-fixable error is removed after each round (made up)
 const TFIX = [1, 0, 2];                  // which tune issue is finished after each round
 const TUNE = {};
-function resetTune() { Object.assign(TUNE, { round: 1, ph: 0, sub: 'run', t0: 0, prog: 0, amt: 0, done: [], early: false }); }
+function resetTune() { Object.assign(TUNE, { round: 1, ph: 0, sub: 'run', t0: 0, prog: 0, amt: 0, done: [], early: false, finished: false, shake: false }); }
 resetTune();
 const tuneIdx = () => ISSUES.map((it, i) => [it, i]).filter(([it]) => it.kind === 'tune').map(([, i]) => i);
 function frFixed(f, amt) {
@@ -789,12 +793,40 @@ function tuneTick() {
   if (p < 1) return;
   if (TPH[TUNE.ph][0] === 'verify') {           // a round ends after the check sweep
     TUNE.amt = TAMT[TUNE.round - 1]; TUNE.done.push(tuneIdx()[TFIX[TUNE.round - 1]]);
-    if (TUNE.round >= TMAX) { TUNE.sub = 'done'; stopLoop(); return render(); }
+    if (TUNE.round >= TMAX) return finishTune();
     TUNE.round++; TUNE.ph = 0;
   } else TUNE.ph++;
   TUNE.t0 = performance.now(); TUNE.prog = 0; render();
 }
 function tuneTarget() { const it = ISSUES[tuneIdx()[TFIX[TUNE.round - 1]]]; return it ? it.target : ['L', 'R']; }
+
+// ---------- one flow: measure -> (quality check) -> auto tuning -> result ----------
+// called when a measurement is analysed: a problem with the take stops on the check screen; otherwise tuning
+// follows straight away, without another screen or countdown
+function measured() {
+  if (evaluate().problems.length) return go(STEPS.indexOf('check'));
+  proceed();
+}
+// swapped speaker wires: tuning can't fix that, so the result screen asks to fix the wires and measure again
+function proceed() {
+  if (ISSUES.some(it => it.polarity)) { resetTune(); S.openIssue = ISSUES.findIndex(it => it.polarity); return go(STEPS.indexOf('result')); }
+  beginTune();
+}
+function beginTune() { S.tuneFrom = STEPS.indexOf('result'); S.openIssue = null; go(STEPS.indexOf('tune')); startTune(); }
+// tuning is over (finished, stopped early, or no more rounds): keep the profile and show the one result screen
+function finishTune() {
+  TUNE.sub = 'done'; TUNE.finished = true; stopLoop(); S.renaming = false;
+  if (TUNE.real) tuneSaved();
+  else if (S.newProf && profInit) { // a new measurement makes a new profile and applies it
+    let n = 2; while (PROF.some(p => p.name === `My Speaker Profile ${n}`)) n++;
+    const out = OUTPUTS.find(o => o.id === S.out);
+    PROF.forEach(p => p.cur = false);
+    PROF.unshift({ name: `My Speaker Profile ${n}`, date: new Date().toLocaleDateString('ko-KR'), dev: out ? `${out.name} (${out.sub})` : '기본 출력 장치', cur: true });
+    S.profName = PROF[0].name; EQ.corr = true;
+  }
+  S.newProf = false; S.openIssue = null;
+  go(STEPS.indexOf('result'));
+}
 
 const S = {};
 function resetSetup() {
@@ -807,7 +839,7 @@ resetSetup();
 const RUN = {};
 function resetRun() {
   Object.assign(RUN, { queue: [], qi: 0, sub: 'idle', t0: 0, prog: 0, f: 20, round: 0, accepted: false, res: {} });
-  ORDER.forEach(k => RUN.res[k] = { state: 'wait', peak: -99, clip: false, event: false, db: null, shake: false });
+  Object.keys(PH).forEach(k => RUN.res[k] = { state: 'wait', peak: -99, clip: false, event: false, db: null, shake: false });
 }
 resetRun();
 
@@ -1014,7 +1046,8 @@ const VIEWS = {
       <ol class="rules">
         <li>측정 중 주변 환경의 변화를 최소화하세요.</li>
         <li>대화 및 불필요한 소음을 최소화하세요.</li>
-        <li>마이크를 지정된 위치에 고정하고 움직이지 마세요.</li>
+        <li>마이크를 지정된 위치에 고정하고, 몸은 마이크 뒤로 1 m 이상 떨어져 주세요.</li>
+        <li>측정이 끝나면 튜닝까지 이어서 해요. 끝날 때까지 움직이지 마세요.</li>
       </ol>
     </div>
     <div class="actions"><button class="btn primary" data-act="start">측정 시작하기</button>${DEV.on() ? '<button class="btn" data-act="devskip">개발자: 측정 건너뛰기</button>' : ''}</div>`,
@@ -1027,10 +1060,10 @@ const VIEWS = {
       sweep: [`${PH[ph] ? PH[ph].name : ''} 측정 중`, '마이크를 움직이지 마세요.'],
       xfer: ['휴대폰에서 파일 받는 중', '앱을 닫지 마세요.'],
       gap: ['잠깐 쉬어요', '다음 측정을 준비하고 있어요.'],
-      done: ['측정이 끝났어요', '결과를 확인하는 중…'],
+      done: ['측정이 끝났어요', '결과를 계산하고 튜닝을 준비하는 중…'],
       stopped: ['측정을 멈췄어요', ''],
     }[sub];
-    const rows = ORDER.map(k => {
+    const rows = [...ORDER, ...(RUN.queue.includes('LR') ? ['LR'] : [])].map(k => {
       const r = RUN.res[k], cur = r.state === 'run';
       const v = cur ? `<span class="dot"></span>${sub === 'xfer' ? '받는 중' : '측정 중'}` : r.state === 'done' ? '<span class="tick">✓</span>' : '대기';
       return `<div class="r ${cur ? 'run' : ''}"><span class="t">${PH[k].name}</span><span class="v">${v}</span>${cur ? `<span class="bar"><i id="pg"></i></span>` : ''}</div>`;
@@ -1045,7 +1078,7 @@ const VIEWS = {
       </div>`;
     let actions;
     if (sub === 'stopped') actions = '<button class="btn primary" data-act="resume">이어서 측정</button><button class="btn" data-act="again">처음부터 다시</button>';
-    else if (sub === 'done') actions = '<button class="btn primary" data-act="next">결과 확인</button>';
+    else if (sub === 'done') actions = '';
     else actions = '<button class="btn" data-act="stop">측정 멈추기</button>';
     return `
     <h1>${T[0]}</h1>
@@ -1066,7 +1099,7 @@ const VIEWS = {
       <h1>측정이 잘 됐어요</h1>
       <p class="sub">결과를 믿고 쓸 수 있어요.</p>
       <div class="body">${rows}</div>
-      <div class="actions"><button class="btn primary" data-act="next">결과 보기</button></div>`;
+      <div class="actions"><button class="btn primary" data-act="accept">튜닝하기</button></div>`;
     return `
       <div class="badge warn">!</div>
       <h1>${names} 측정을<br>다시 하면 더 정확해요</h1>
@@ -1077,37 +1110,53 @@ const VIEWS = {
       </div>
       <div class="actions">
         <button class="btn primary" data-act="redo">${shake ? '다시 측정하기' : names + ' 다시 측정'}</button>
-        <button class="btn" data-act="accept">${shake ? '그대로 쓰기' : '이대로 진행'}</button>
+        <button class="btn" data-act="accept">${shake ? '그대로 쓰기' : '이대로 튜닝하기'}</button>
         <button class="textbtn" data-act="again">마이크가 움직였다면 처음부터 다시</button>
       </div>`;
   },
 
   result: () => {
-    const pr = evaluate().problems;
+    const pr = evaluate().problems, tuned = !!TUNE.finished, ids = tuneIdx(), polar = ISSUES.some(it => it.polarity);
     const card = (it, i) => {
       const open = S.openIssue === i;
+      const st = tuned && it.kind === 'tune' ? (TUNE.done.includes(i) ? '<span class="tv ok">보정됨</span>' : '<span class="tv">그대로</span>') : '';
       return `<div class="issue ${open ? 'open' : ''}">
-        <button class="issue-h" data-issue="${i}" aria-expanded="${open}"><span class="num">${i + 1}</span><span class="txt"><span class="t">${it.t}</span></span><span class="chev" aria-hidden="true">›</span></button>
+        <button class="issue-h" data-issue="${i}" aria-expanded="${open}"><span class="num">${i + 1}</span><span class="txt"><span class="t">${it.t}</span></span>${st}<span class="chev" aria-hidden="true">›</span></button>
         ${open ? `<dl class="why"><dt>원인</dt><dd>${it.why}</dd><dt>측정 근거</dt><dd>${it.ev}</dd><dt>개선 방법</dt><dd>${it.fix}</dd></dl>` : ''}
       </div>`;
     };
     const group = (kind) => ISSUES.map((it, i) => [it, i]).filter(([it]) => it.kind === kind);
     const tune = group('tune'), phys = group('phys');
+    const none = tuned && TUNE.amt === 0;
+    const title = tuned ? (none ? '튜닝을 멈췄어요' : '튜닝이 끝났어요') : ISSUES.length ? `${ISSUES.length}개의 문제가<br>발견되었어요` : '큰 문제가<br>없어요';
+    const lead = !tuned ? (polar ? '스피커 선을 바로 꽂은 뒤 다시 측정하면 튜닝까지 이어서 해요.' : '')
+      : none ? '아직 바뀐 것이 없어요.' : TUNE.early ? '지금까지의 보정값을 적용했어요.'
+      : TUNE.real ? (ids.length ? `튜닝으로 해결되는 문제 ${ids.length}개 중 ${TUNE.done.length}개를 보정했어요.` : '보정값을 적용했어요.') : `튜닝으로 해결되는 문제 ${ids.length}개를 보정했어요.`;
+    const out = OUTPUTS.find(o => o.id === S.out), dev = out ? `${out.name} (${out.sub})` : '기본 출력 장치';
+    const name = S.renaming
+      ? `<div class="pname-edit"><input class="search" id="profName" value="${esc(S.profName)}" maxlength="40" aria-label="프로필 이름"><button class="btn inline on" data-act="nameok">저장</button></div>`
+      : `<div class="pname"><span class="t">${esc(S.profName)}</span><button class="textbtn" data-act="rename">이름 바꾸기</button></div>`;
+    const prof = tuned ? `<div class="prof">${name}<span class="meta">${new Date().toLocaleDateString('ko-KR')} 저장 · ${esc(dev)}</span></div>` : '';
+    const graph = tuned ? `<div class="graph">${tuneGraph()}<div class="legend"><span><i class="lg-b"></i>튜닝 전</span>${TUNE.amt > 0 ? '<span><i class="lg-a"></i>튜닝 후</span>' : ''}</div></div>` : '';
+    const actions = tuned
+      ? '<button class="btn primary" data-act="menugo">메인 메뉴로</button><button class="btn" data-act="detail">분석 결과 자세히 보기</button>'
+      : polar ? '<button class="btn primary" data-act="remeasure">선을 바꾸고 다시 측정하기</button><button class="btn" data-act="detail">분석 결과 자세히 보기</button>'
+      : '<button class="btn primary" data-act="tune">자동 튜닝 시작하기</button><button class="btn" data-act="detail">분석 결과 자세히 보기</button>';
     return `
-    <h1>${ISSUES.length ? `${ISSUES.length}개의 문제가<br>발견되었어요` : '큰 문제가<br>없어요'}</h1>
+    ${tuned && !none ? '<div class="badge ok" aria-hidden="true">✓</div>' : ''}
+    <h1>${title}</h1>
+    ${lead ? `<p class="sub">${lead}</p>` : ''}
     <div class="body">
       ${RUN.accepted && pr.length ? `<div class="note">${pr.map(k => NICE[k]).join(', ')} 측정 결과는 정확하지 않을 수 있어요.</div>` : ''}
-      ${tune.length ? `<section class="grp"><h2 class="grp-h"><span class="tag ok">튜닝으로 해결돼요</span><span class="cnt">${tune.length}</span></h2>
+      ${prof}${graph}
+      ${tune.length ? `<section class="grp"><h2 class="grp-h"><span class="tag ok">${tuned ? '튜닝으로 보정해요' : '튜닝으로 해결돼요'}</span><span class="cnt">${tune.length}</span></h2>
         <div class="issues">${tune.map(([it, i]) => card(it, i)).join('')}</div></section>` : ''}
       ${phys.length ? `<section class="grp"><h2 class="grp-h"><span class="tag warn">직접 바꿔야 해요</span><span class="cnt">${phys.length}</span></h2>
         <div class="issues">${phys.map(([it, i]) => card(it, i)).join('')}</div>
-        <div class="remeasure"><span>바꾼 뒤에는 다시 측정해야 해요</span><button class="btn inline" data-act="remeasure">바꾸고 다시 측정하기</button></div></section>` : ''}
+        ${polar ? '' : '<div class="remeasure"><span>바꾼 뒤에는 다시 측정해야 해요</span><button class="btn inline" data-act="remeasure">바꾸고 다시 측정하기</button></div>'}</section>` : ''}
       ${ANA && ANA.mic ? `<p class="hint">마이크 보정: ${esc(ANA.mic)} 적용</p>` : ''}
     </div>
-    <div class="actions">
-      <button class="btn primary" data-act="tune">자동 튜닝 시작하기</button>
-      <button class="btn" data-act="detail">분석 결과 자세히 보기</button>
-    </div>`;
+    <div class="actions">${actions}</div>`;
   },
 
   detail: () => {
@@ -1121,7 +1170,7 @@ const VIEWS = {
       <div class="graph">${graph()}</div>
       ${it ? `<div class="dpanel"><span class="t">${S.dIssue + 1}. ${it.t}</span><dl class="why"><dt>원인</dt><dd>${it.why}</dd><dt>측정 근거</dt><dd>${it.ev}</dd><dt>개선 방법</dt><dd>${it.fix}</dd></dl></div>` : ''}
     </div>
-    <div class="actions">${VIEW.from ? '<button class="btn primary" data-act="measback">돌아가기</button>' : '<button class="btn primary" data-act="tune">자동 튜닝 시작하기</button>'}</div>`;
+    <div class="actions">${VIEW.from ? '<button class="btn primary" data-act="measback">돌아가기</button>' : '<button class="btn primary" data-act="back">결과로 돌아가기</button>'}</div>`;
   },
 
   tuneprep: () => `
@@ -1256,10 +1305,10 @@ const VIEWS = {
     const sub = TUNE.sub, ids = tuneIdx(), physN = ISSUES.filter(it => it.kind === 'phys').length;
     if (sub === 'fail') return `
     <div class="badge warn" aria-hidden="true">!</div>
-    <h1>보정을 적용하지<br>못했어요</h1>
-    <p class="sub">${TUNE.err ? esc(TUNE.err) : '출력 장치에 보정을 쓰지 못했어요.'} ${TUNE.reverted === false ? '' : '아직 아무것도 바뀌지 않았어요.'}</p>
+    <h1>${TUNE.shake ? '측정 중에<br>움직임이 있었어요' : '보정을 적용하지<br>못했어요'}</h1>
+    <p class="sub">${TUNE.err ? esc(TUNE.err) : '출력 장치에 보정을 쓰지 못했어요.'} ${TUNE.reverted === false ? '' : TUNE.shake ? '보정은 원래대로 돌려 놓았어요.' : '아직 아무것도 바뀌지 않았어요.'}</p>
     <div class="body"></div>
-    <div class="actions"><button class="btn primary" data-act="tuneretry">다시 시도</button><button class="btn" data-act="tunecancel">원래대로 두기</button></div>`;
+    <div class="actions">${TUNE.shake ? '<button class="btn primary" data-act="again">처음부터 다시 측정</button>' : '<button class="btn primary" data-act="tuneretry">다시 시도</button>'}<button class="btn" data-act="tunecancel">원래대로 두기</button></div>`;
     const fin = sub === 'done', none = fin && TUNE.amt === 0;
     const title = !fin ? '자동 튜닝 중이에요' : none ? '튜닝을 멈췄어요' : '튜닝이 끝났어요';
     const lead = !fin ? '' : none ? '아직 바뀐 것이 없어요.' : TUNE.early ? '지금까지의 보정값을 적용했어요.' : TUNE.real ? (TUNE.done.length ? `튜닝으로 해결되는 문제 ${ids.length}개 중 ${TUNE.done.length}개를 보정했어요.` : '보정값을 적용했어요.') : `튜닝으로 해결되는 문제 ${ids.length}개를 보정했어요.`;
@@ -1318,7 +1367,7 @@ function render() {
   $('#stepno').hidden = menu;
   $('#stepno').textContent = setup ? '초기 설정' : ['tuneprep', 'tune', 'done'].includes(key()) ? '튜닝' : '측정';
   $('#prog').style.width = (S.step >= STEPS.length - 1 ? 100 : (S.step + (key() === 'run' && RUN.sub === 'done' ? 1 : 0.5)) / (STEPS.length - 1) * 100) + '%';
-  $('#backBtn').hidden = S.step === 0 || key() === 'menu' || (key() === 'run' && active());
+  $('#backBtn').hidden = S.step === 0 || key() === 'menu' || (key() === 'run' && (active() || RUN.sub === 'done')) || (key() === 'tune' && TUNE.sub === 'run');
   $('#gearBtn').hidden = key() !== 'menu';
   $('#roomCap').textContent = roomCap();
   document.querySelectorAll('input[type=range]').forEach(setFill);
@@ -1375,7 +1424,7 @@ function finishPhase() {
   RUN.res[RUN.queue[RUN.qi]].state = 'done';
   if (RUN.qi < RUN.queue.length - 1) { RUN.sub = 'gap'; RUN.t0 = performance.now(); render(); return; }
   RUN.sub = 'done'; stopLoop(); render();
-  setTimeout(() => { if (key() === 'run' && RUN.sub === 'done') go(S.step + 1); }, 1700);
+  setTimeout(() => { if (key() === 'run' && RUN.sub === 'done') measured(); }, 1700);
 }
 function sweepLevel(ph, f, p) {
   const lf = Math.log10(f), r = RUN.res[ph];
@@ -1519,10 +1568,10 @@ document.addEventListener('click', (e) => {
   if (d.act === 'stop') { RUN.sub = 'stopped'; RUN.res[RUN.queue[RUN.qi]].state = 'wait'; stopLoop(); return render(); }
   if (d.act === 'resume') return beginPhase();
   if (d.act === 'redo') return startRun(['noise', ...evaluate().problems], true);
-  if (d.act === 'accept') { RUN.accepted = true; return go(STEPS.indexOf('result')); }
+  if (d.act === 'accept') { RUN.accepted = evaluate().problems.length > 0; return proceed(); }
   if (d.issue !== undefined) { S.openIssue = S.openIssue === +d.issue ? null : +d.issue; return render(); }
   if (d.act === 'remeasure') { stopLoop(); resetRun(); S.openIssue = null; S.checks = [false, false, false, false]; return go(STEPS.indexOf('place')); }
-  if (d.act === 'tune') { S.tuneFrom = S.step; return go(STEPS.indexOf('tuneprep')); }
+  if (d.act === 'tune') return beginTune();
   if (d.act === 'tunego') { go(STEPS.indexOf('tune')); return startTune(); }
   if (d.act === 'settings') { S.resetAsk = false; return go(STEPS.indexOf('settings')); }
   if (d.act === 'chgout') { S.fromSettings = 'out'; return go(STEPS.indexOf('output')); }
@@ -1557,23 +1606,12 @@ document.addEventListener('click', (e) => {
   if (d.act === 'addband' && EQ.bands.length < EQ_MAX) { const s = snap(); EQ.bands.push({ f: 1000, g: 0, q: 1 }); EQ.sel = EQ.bands.length - 1; EQ.dirty = true; commit(s); return render(); }
   if (d.del !== undefined) { const s = snap(), i = +d.del; EQ.bands.splice(i, 1); EQ.sel = null; EQ.dirty = true; commit(s); return render(); }
   if (d.pick !== undefined) { EQ.sel = EQ.sel === +d.pick ? null : +d.pick; return render(); }
-  if (d.act === 'donego') {
-    S.renaming = false;
-    if (TUNE.real) { tuneSaved(); S.newProf = false; return go(STEPS.indexOf('done')); }
-    if (S.newProf && profInit) { // a new measurement makes a new profile and applies it
-      let n = 2; while (PROF.some(p => p.name === `My Speaker Profile ${n}`)) n++;
-      const out = OUTPUTS.find(o => o.id === S.out);
-      PROF.forEach(p => p.cur = false);
-      PROF.unshift({ name: `My Speaker Profile ${n}`, date: new Date().toLocaleDateString('ko-KR'), dev: out ? `${out.name} (${out.sub})` : '기본 출력 장치', cur: true });
-      S.profName = PROF[0].name; EQ.corr = true;
-    }
-    S.newProf = false; return go(STEPS.indexOf('done'));
-  }
+  if (d.act === 'donego') return finishTune();
   if (d.act === 'rename') { S.renaming = true; render(); const i = $('#profName'); if (i) { i.focus(); i.select(); } return; }
   if (d.act === 'nameok') return saveName();
   if (d.act === 'tuneretry') return startTune(true);
   if (d.act === 'tunecancel') { resetTune(); return go(STEPS.indexOf('result')); }
-  if (d.act === 'tuneskip') { stopLoop(); TUNE.sub = 'done'; TUNE.early = true; return render(); }
+  if (d.act === 'tuneskip') { TUNE.early = true; return finishTune(); }
   if (d.act === 'detail') { S.dIssue = null; return go(STEPS.indexOf('detail')); }
   if (d.act === 'meas') return openMeas(d.i == null ? PROF.findIndex(p => p.cur) : +d.i);
   if (d.act === 'measback') return closeMeas();

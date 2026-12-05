@@ -35,13 +35,11 @@ const TUNER = (() => {
   }
   // lowest frequency the speaker still plays: below it the response falls away, and lifting it would only strain the speaker
   function lowEnd(freqs, db) {
-    const s = smooth(freqs, db, 0.5), ref = level(freqs, db);
-    let lo = 30;
-    for (let i = freqs.length - 1; i >= 0; i--) {
-      if (freqs[i] > 200) continue;
-      if (s[i] < ref - 8) { lo = freqs[i] * 1.25; break; }
-    }
-    return Math.max(30, lo);
+    const s = smooth(freqs, db, 1 / 6), ref = level(freqs, db);
+    // the fall-off runs up from the bottom without a break; a deep room dip higher up is not the speaker's limit
+    let i = 0;
+    while (i < freqs.length && freqs[i] <= 200 && s[i] < ref - 8) i++;
+    return Math.max(30, i ? freqs[i] : 30);
   }
 
   // the problem dips (room cancellations) from the analysis: never lift these
