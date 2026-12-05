@@ -91,7 +91,7 @@
     if (!view || !view.setZoom) return;
     // the window's real size, whatever the scale is now
     const w = window.innerWidth * zoom, h = window.innerHeight * zoom;
-    const s = Math.round(Math.max(1, Math.min(ZOOM_MAX, Math.min(w / REF_W, h / REF_H))) * 100) / 100;
+    const s = Math.round(Math.max(0.75, Math.min(ZOOM_MAX, Math.min(w / REF_W, h / REF_H))) * 100) / 100;
     if (Math.abs(s - zoom) < 0.01) return;
     const was = zoom;
     zoom = s;   // set first: the resize that the scaling itself causes must read the new scale
