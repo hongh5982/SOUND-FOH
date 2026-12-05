@@ -18,6 +18,11 @@ const TUNER = (() => {
     arrivalMs: 0.1,     // and this close in time
     delayMaxMs: 5,      // never hold a speaker back more than this (about 1.7 m)
     fHi: 12000, boostLo: 250, boostHi: 8000,   // below 250 Hz a gap is almost always the room, so it is never lifted
+    // Below xoHz the two speakers' sound adds up at the seat as one, so the bass is tuned on the take with both
+    // playing (L+R), with the same filters on both speakers (sharedMax of the maxFilters). Two speakers that are
+    // each flat make +6 dB together there, so that is the goal for L+R: the balance of bass to mids stays as it
+    // was, and only what the pair adds on top (or the room with both playing) is cut.
+    xoHz: 250, sharedMax: 4, pairDb: 6.02,
   };
   // highest frequency the tuner may correct; a mic whose graph ends earlier lowers it (set per measurement)
   let fHiNow = LIM.fHi;
@@ -52,13 +57,13 @@ const TUNER = (() => {
   // A cut that is wider than its bulge digs a new dip next to it. Finds such a cut: where the corrected
   // response (res, with the filters on) is more than dipDb below the level, and one cut's skirt is a big
   // part of why. Returns [filter, how much too deep] for the worst one, or null.
-  function digger(freqs, res, filters, lo) {
+  function digger(freqs, res, filters, lo, hi = fHiNow) {
     const rs = smooth(freqs, res, 1 / 12);
     let worst = null;
     filters.forEach(fl => {
       if (fl.kind === 'lift') return;
       freqs.forEach((f, i) => {
-        if (f < lo || f > fHiNow) return;
+        if (f < lo || f > hi) return;
         const o = oct(f, fl.f);
         if (o < 1 / 12 || o > 1) return;                       // the skirt, not the middle of the cut
         const skirt = filterDb(fl, f), over = -LIM.dipDb - rs[i];
@@ -72,10 +77,11 @@ const TUNER = (() => {
   // Final shaping of the cuts against res (the response with the filters on): small steps in frequency,
   // depth and width while they make the curve flatter. A dip deeper than dipDb counts four times as much,
   // so a cut that is too wide for its bulge gets narrower, moves off the dip, or gets shallower.
-  function polish(freqs, res, filters, lo) {
+  // hi: top of the range judged (default: all the tuner works on); pick: which cuts may move (default: all)
+  function polish(freqs, res, filters, lo, hi = fHiNow, pick = () => true) {
     // judged over the whole range the tuner works on; only the cuts at or below hiFrom are moved
-    const ix = freqs.map((f, i) => f >= lo && f <= fHiNow ? i : -1).filter(i => i >= 0), fx = ix.map(i => freqs[i]);
-    const cuts = filters.filter(fl => fl.kind !== 'lift' && fl.f <= LIM.hiFrom);
+    const ix = freqs.map((f, i) => f >= lo && f <= hi ? i : -1).filter(i => i >= 0), fx = ix.map(i => freqs[i]);
+    const cuts = filters.filter(fl => fl.kind !== 'lift' && fl.f <= LIM.hiFrom && pick(fl));
     if (!cuts.length) return filters;
     const start = cuts.map(fl => ({ ...fl })), base = sumDb(cuts, fx), r0 = ix.map((i, k) => res[i] - base[k]);
     const per = (fx.length - 1) / Math.log2(fx[fx.length - 1] / fx[0]), h = Math.max(1, Math.round(per / 12));
@@ -96,7 +102,7 @@ const TUNER = (() => {
           ['f', fl.f * Math.pow(2, 1 / 24)], ['f', fl.f / Math.pow(2, 1 / 24)],
           ['g', fl.g - 0.5], ['g', fl.g + 0.5], ['q', fl.q * 1.15], ['q', fl.q / 1.15]];
         tries.forEach(([k, v]) => {
-          if (k === 'f' && (oct(v, o.f) > 0.5 || v < lo || v > fHiNow)) return;
+          if (k === 'f' && (oct(v, o.f) > 0.5 || v < lo || v > hi || cuts.some(c => c !== fl && oct(v, c.f) < 1 / 6))) return;   // not onto another cut
           if (k === 'g' && (v > 0 || v < -cutLimit(fl.f))) return;
           if (k === 'q' && (v < 0.7 || v > qMax(fl.f))) return;
           const keep = fl[k]; fl[k] = v;
@@ -110,6 +116,21 @@ const TUNER = (() => {
     const now = sumDb(cuts, freqs), was = sumDb(start, freqs);
     for (let i = 0; i < res.length; i++) res[i] += now[i] - was[i];
     return filters.filter(fl => Math.abs(fl.g) >= 0.3);
+  }
+
+  // ---- the bass of the pair (L+R) ----
+  const pairOn = (ana) => !!(ana.fr.LR && ana.fr.L && ana.fr.R);
+  // what is off in the L+R take: against the single speakers' level + pairDb (see LIM.xoHz)
+  function pairErr(freqs, ana) {
+    const ref = (level(freqs, ana.fr.L) + level(freqs, ana.fr.R)) / 2 + LIM.pairDb;
+    return ana.fr.LR.map(v => v - ref);
+  }
+  const pairLo = (plan) => Math.max(plan.ch.L.lo, plan.ch.R.lo);
+  const sharedOf = (plan) => plan.ch.L.filters.filter(fl => fl.sh);
+  const ownOf = (ch) => ch.filters.filter(fl => !fl.sh);
+  // the shared filters go on both speakers, as copies
+  function putShared(plan, shared) {
+    ['L', 'R'].forEach(c => { plan.ch[c].filters = [...shared.map(fl => ({ ...fl, sh: true })), ...ownOf(plan.ch[c])]; });
   }
 
   // adds cuts on the biggest bulges of err (+ the filters already there) until nothing big is left
@@ -131,7 +152,7 @@ const TUNER = (() => {
       const bw = clamp(Math.log2(freqs[b] / freqs[a]), 1 / 8, 2), r = Math.pow(2, bw);
       const q = clamp(Math.sqrt(r) / (r - 1), 0.7, f0 > 2000 ? 3 : 6);
       const deep = cutLimit(f0);
-      const near = [...filters, ...added].find(fl => fl.g <= 0 && oct(fl.f, f0) < 1 / 6);
+      const near = [...filters, ...added].find(fl => !fl.sh && fl.g <= 0 && oct(fl.f, f0) < 1 / 6);
       if (near) {
         if (near.g <= -deep + 0.05) break;                 // already as deep as allowed
         near.g = clamp(near.g - v, -deep, 0);
@@ -176,18 +197,31 @@ const TUNER = (() => {
   function first(ana) {
     fHiNow = Math.min(LIM.fHi, ana.hiHz || 1e9);
     const freqs = ana.freqs, dips = dipsOf(ana), plan = { ch: {}, preamp: 0 };
+    // below the mic's own limit (ana.lowHz, e.g. a phone) nothing is corrected
+    const loOf = (c) => Math.max(lowEnd(freqs, ana.fr[c]), ana.lowHz || 30);
+    // the bass first, on the pair: the same filters for both speakers
+    let shared = [];
+    const pair = pairOn(ana);
+    if (pair) {
+      const err = pairErr(freqs, ana), lo = Math.max(loOf('L'), loOf('R'));
+      shared = settle(freqs, err, addCuts(freqs, err, [], lo, LIM.xoHz, LIM.sharedMax));
+      const res = sumDb(shared, freqs).map((v, i) => err[i] + v);
+      shared = polish(freqs, res, shared, lo, LIM.xoHz * 1.25).map(fl => ({ ...fl, sh: true }));
+    }
     ['L', 'R'].forEach(c => {
       if (!ana.fr[c]) return;
-      // below the mic's own limit (ana.lowHz, e.g. a phone) nothing is corrected
-      const err = errOf(freqs, ana.fr[c]), lo = Math.max(lowEnd(freqs, ana.fr[c]), ana.lowHz || 30);
-      let filters = addCuts(freqs, err, [], lo, fHiNow, LIM.maxFilters);
+      const lo = loOf(c), from = pair ? LIM.xoHz : lo;
+      // each speaker's own filters are made for what is left with the shared ones on
+      const sh = sumDb(shared, freqs), err = errOf(freqs, ana.fr[c]).map((v, i) => v + sh[i]);
+      let filters = addCuts(freqs, err, [], from, fHiNow, LIM.maxFilters - shared.length);
       filters = settle(freqs, err, filters);
-      const lift = addLift(freqs, err, filters, lo, dips);
+      const lift = shared.length + filters.length < LIM.maxFilters ? addLift(freqs, err, filters, lo, dips) : null;
       if (lift) { filters.push(lift); filters = settle(freqs, err, filters); }
       const res = sumDb(filters, freqs).map((v, i) => err[i] + v);
-      filters = polish(freqs, res, filters, lo);
-      plan.ch[c] = { filters, gain: 0, delay: 0, lo };
+      filters = polish(freqs, res, filters, from);
+      plan.ch[c] = { filters: [...shared.map(fl => ({ ...fl })), ...filters], gain: 0, delay: 0, lo };
     });
+    if (pair && plan.ch.L && plan.ch.R) plan.pair = true;
     match(plan, ana, null);
     return finish(plan, freqs);
   }
@@ -196,26 +230,43 @@ const TUNER = (() => {
   function refine(prev, ana) {
     fHiNow = Math.min(LIM.fHi, ana.hiHz || 1e9);
     const freqs = ana.freqs, dips = dipsOf(ana), plan = JSON.parse(JSON.stringify(prev));
+    // a plan made on the pair keeps its bass on the pair (the check takes L+R too)
+    const pair = plan.ch.L && plan.ch.R && (sharedOf(plan).length > 0 || plan.pair) && pairOn(ana);
+    // each filter moves by most of what is left at its frequency
+    const move = (filters, rs) => filters.forEach(fl => {
+      const r = interp(freqs, rs, fl.f);
+      fl.g = fl.kind === 'lift' ? clamp(fl.g - 0.8 * r, 0, LIM.boostMax) : clamp(fl.g - 0.8 * r, -cutLimit(fl.f), 0);
+    });
+    if (pair) {
+      const res = pairErr(freqs, ana), lo = pairLo(plan), was = sharedOf(prev);
+      let shared = sharedOf(plan);
+      move(shared, smooth(freqs, res, 1 / 6));
+      shared = shared.filter(fl => Math.abs(fl.g) >= 0.3);
+      const free = Math.min(LIM.sharedMax - shared.length, ...['L', 'R'].map(c => LIM.maxFilters - ownOf(plan.ch[c]).length - shared.length));
+      if (free > 0) {
+        const extra = addCuts(freqs, res, [], lo, LIM.xoHz, free).filter(n => shared.every(fl => oct(fl.f, n.f) >= 1 / 6));
+        shared.push(...settle(freqs, res, extra).map(fl => ({ ...fl, sh: true })));
+      }
+      const delta = sumDb(shared, freqs).map((v, i) => v - sumDb(was, [freqs[i]])[0]);
+      shared = polish(freqs, res.map((v, i) => v + delta[i]), shared, lo, LIM.xoHz * 1.25);
+      putShared(plan, shared);
+    }
     ['L', 'R'].forEach(c => {
       const ch = plan.ch[c]; if (!ch || !ana.fr[c]) return;
       const res = errOf(freqs, ana.fr[c]);                  // what is still off, with the correction on
-      const rs = smooth(freqs, res, 1 / 6);
-      // each filter moves by most of what is left at its frequency
-      ch.filters.forEach(fl => {
-        const r = interp(freqs, rs, fl.f);
-        fl.g = fl.kind === 'lift' ? clamp(fl.g - 0.8 * r, 0, LIM.boostMax) : clamp(fl.g - 0.8 * r, -cutLimit(fl.f), 0);
-      });
+      const from = pair ? LIM.xoHz : ch.lo, own = (fl) => !pair || !fl.sh;
+      move(ch.filters.filter(own), smooth(freqs, res, 1 / 6));
       ch.filters = ch.filters.filter(fl => Math.abs(fl.g) >= 0.3);
       // bulges that are still there get a filter of their own, while there is room
       const free = LIM.maxFilters - ch.filters.length;
       if (free > 0) {
-        const extra = addCuts(freqs, res, [], ch.lo, fHiNow, free).filter(n => ch.filters.every(fl => oct(fl.f, n.f) >= 1 / 6));
+        const extra = addCuts(freqs, res, [], from, fHiNow, free).filter(n => ch.filters.every(fl => oct(fl.f, n.f) >= 1 / 6));
         ch.filters.push(...settle(freqs, res, extra));
       }
       // what the next check should show: the measured response moved by every change made just now
       const delta = sumDb(ch.filters, freqs).map((v, i) => v - sumDb(prev.ch[c].filters, [freqs[i]])[0]);
       const next = res.map((v, i) => v + delta[i]);
-      ch.filters = polish(freqs, next, ch.filters, ch.lo);
+      ch.filters = polish(freqs, next, ch.filters, from, fHiNow, own);
       void dips;
     });
     match(plan, ana, prev);
@@ -257,15 +308,21 @@ const TUNER = (() => {
   /** Is this check measurement good enough to stop? */
   function good(ana, plan) {
     const freqs = ana.freqs;
+    // the bass of a plan made on the pair is judged on the pair
+    const pair = !!(plan && plan.pair && pairOn(ana));
+    const worstOf = (res, lo, hi) => Math.max(...smooth(freqs, res, 1 / 6).filter((_, i) => freqs[i] >= lo && freqs[i] <= hi));
+    if (pair) {
+      const res = pairErr(freqs, ana), lo = pairLo(plan);
+      if (worstOf(res, lo, LIM.xoHz) > LIM.doneDb) return false;
+      if (digger(freqs, res, sharedOf(plan), lo, LIM.xoHz * 1.25)) return false;
+    }
     for (const c of ['L', 'R']) {
       if (!ana.fr[c]) continue;
-      const res = errOf(freqs, ana.fr[c]), lo = plan && plan.ch[c] ? plan.ch[c].lo : 30;
+      const res = errOf(freqs, ana.fr[c]), lo = pair ? LIM.xoHz : plan && plan.ch[c] ? plan.ch[c].lo : 30;
       // above hiFrom the tuner only trims a little, so the stop rule looks below it. A bulge narrower than a
       // third of an octave is below what EQ can follow with 6 filters (and moves with the seat), so it doesn't count.
-      const rs = smooth(freqs, res, 1 / 6);
-      const worst = Math.max(...rs.filter((_, i) => freqs[i] >= lo && freqs[i] <= LIM.hiFrom));
-      if (worst > LIM.doneDb) return false;
-      if (plan && plan.ch[c] && digger(freqs, res, plan.ch[c].filters, lo)) return false;
+      if (worstOf(res, lo, LIM.hiFrom) > LIM.doneDb) return false;
+      if (plan && plan.ch[c] && digger(freqs, res, plan.ch[c].filters.filter(fl => !pair || !fl.sh), lo)) return false;
     }
     if (ana.fr.L && ana.fr.R && Math.abs(level(freqs, ana.fr.L) - level(freqs, ana.fr.R)) > LIM.balanceDb) return false;
     const a = ana.arrival || {};

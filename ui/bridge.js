@@ -728,8 +728,8 @@
       // no countdown: the check follows the measurement and the correction straight away
       const phone = phoneMic();
       if (phone) { if (!micReady()) throw new Error(PHONE_GONE); CHECK.rid = await phoneBegin(live); if (!live()) return null; }
-      // L and R only: the room noise from the first measurement is used again
-      const L = await invoke('measure_start', takeArgs(['L', 'R']));
+      // L, R and both together (the bass is tuned on L+R); the room noise from the first measurement is used again
+      const L = await invoke('measure_start', takeArgs(['L', 'R', 'LR']));
       const t0 = performance.now(), limit = L.total / L.out_rate * 1000 + 6000;
       for (;;) {
         await wait(120);
