@@ -25,6 +25,12 @@ pub struct Status {
     pub mode: Option<String>,
     /// Windows' "audio enhancements" switch is off for the device, which stops Equalizer APO.
     pub enh_off: bool,
+    /// macOS: Sound FOH's own correction engine instead of Equalizer APO (no restart, no connection modes).
+    pub mac: bool,
+    /// macOS: the engine is correcting the sound right now (the Mac plays through this speaker).
+    pub active: bool,
+    /// macOS: why the engine could not open the speaker, when it couldn't.
+    pub error: Option<String>,
 }
 
 pub const PRE: &str = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}";
@@ -77,12 +83,14 @@ pub fn with_include(config: &str) -> Option<String> {
 
 #[cfg(windows)]
 pub use win::*;
+#[cfg(target_os = "macos")]
+pub use crate::mac_eq::{enable, helper_main, status, write_correction};
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn status(_device: &str) -> Status {
     Status::default()
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn enable(_device: &str, _mode: &str) -> Result<Status, String> {
     Err("Windows에서만 쓸 수 있어요".into())
 }
@@ -98,11 +106,11 @@ pub fn exclusive_off(_device: &str) -> Result<Option<bool>, String> {
 pub fn open_sound_panel() -> Result<(), String> {
     Err("Windows에서만 쓸 수 있어요".into())
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn write_correction(_text: &str) -> Result<(), String> {
     Err("Windows에서만 쓸 수 있어요".into())
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn helper_main() -> Option<i32> {
     None
 }
@@ -237,6 +245,7 @@ mod win {
             names,
             mode: vals.as_deref().and_then(mode_of).map(String::from),
             enh_off,
+            ..Default::default()
         }
     }
 

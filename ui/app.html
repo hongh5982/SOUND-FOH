@@ -1240,7 +1240,9 @@ const VIEWS = {
       </div></section>
       <section><h2 class="sh">정보</h2><div class="sgroup">
         ${row('버전', APP_VER || '–')}
-        <details class="sdet"><summary>오픈소스 라이선스</summary><p>Equalizer APO 1.4.2 · GNU GPL v2. 원본을 바꾸지 않고 함께 설치해요. 라이선스 전문과 소스 코드는 공식 사이트에서 볼 수 있어요.</p></details>
+        <details class="sdet"><summary>오픈소스 라이선스</summary><p>${/Mac/i.test(navigator.platform || navigator.userAgent)
+          ? '시스템 소리를 받는 부분은 eqtune(MIT 라이선스)을 참고했어요.'
+          : 'Equalizer APO 1.4.2 · GNU GPL v2. 원본을 바꾸지 않고 함께 설치해요. 라이선스 전문과 소스 코드는 공식 사이트에서 볼 수 있어요.'}</p></details>
         <details class="sdet"><summary>3D 모델 출처</summary><p>3D 모델: <a href="https://sketchfab.com/3d-models/speaker-black-secondary-029cfbe02f0b4c3fadedd7a9a0b7b5dd" target="_blank" rel="noopener">Speaker Black Secondary</a> (Orfeas41), <a href="https://sketchfab.com/3d-models/human-head-41319c63c3d34f7ea6b04bf2b8c092f1" target="_blank" rel="noopener">Human head</a> (ADAMA), <a href="https://sketchfab.com/3d-models/microphone-582bfcf5fb594cc7a1d97eca93e27943" target="_blank" rel="noopener">Microphone</a> (AlexC3D) · <a href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, 크기·방향·색 조정</p></details>
       </div></section>
       <section><div class="sgroup">
