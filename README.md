@@ -1,6 +1,6 @@
 # Sound FOH
 
-초보자를 위한 스피커 측정·자동 튜닝 프로그램 (Windows).
+초보자를 위한 스피커 측정·자동 튜닝 프로그램 (Windows, Mac은 이식 중).
 
 ## 지금 되는 것 (6단계까지)
 - 처음 화면과 초기 설정 화면, 실제 PC의 출력·입력 장치 목록
@@ -28,6 +28,12 @@ Equalizer APO 연결은 실제 Windows에서만 확인할 수 있습니다.
 
 ## 설치 파일 받기
 GitHub의 **Actions** 탭 → 가장 최근 "Windows 설치 파일 만들기" 실행 → 아래 **Artifacts**의 `SoundFOH-windows-installer`를 내려받아 압축을 풀고 `.exe`를 실행하세요.
+
+## Mac 버전 (이식 중, 1단계)
+- GitHub의 **Actions** 탭 → "Mac 설치 파일 만들기" → **Artifacts**의 `SoundFOH-mac-v…`에서 `.dmg`를 받습니다. Apple 칩과 Intel Mac 모두 됩니다. macOS 14.2 이상.
+- 아직 Apple 개발자 서명이 없어서 처음 열 때 막힙니다. 시스템 설정 → 개인정보 보호 및 보안 → 아래쪽 "그래도 열기"를 누르세요.
+- 지금은 장치 목록, 테스트 음, 측정, 결과까지 됩니다. Mac 전체 소리에 보정 걸기(Core Audio 프로세스 탭)는 2단계에서 만듭니다.
+- Mac 전용 설정: `src-tauri/tauri.macos.conf.json`, 허락 창 문구: `src-tauri/Info.plist`.
 
 ## 구조
 - `ui/` 화면 (HTML/JS, three.js 3D 방). `bridge.js`가 화면을 실제 오디오 엔진에 연결합니다.

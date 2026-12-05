@@ -4,7 +4,10 @@
   if (!T || !T.window) return;
   const win = T.window.getCurrentWindow();
   const root = document.documentElement;
+  // On a Mac the window keeps its own red, yellow and green buttons (top left), drawn over our black bar.
+  const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
   root.classList.add('in-app', 'booting');
+  if (isMac) root.classList.add('mac');
 
   const css = document.createElement('style');
   css.textContent = `
@@ -17,6 +20,7 @@
     .titlebar .tb-name { flex: 1; height: 100%; display: flex; align-items: center; padding-left: 14px; font-size: 12px; letter-spacing: .02em; color: var(--faint);
       transition: color .2s ease; }
     .titlebar:hover .tb-name { color: var(--sub); }
+    html.mac .titlebar .tb-name { padding-left: 84px; }
     .titlebar .tb-btn { width: 46px; height: 100%; display: grid; place-items: center; border: 0; background: transparent; color: #cfcfcf; cursor: default;
       transition: background-color .15s ease, color .15s ease; }
     .titlebar .tb-btn:hover { background: #1c1c1c; color: #fff; }
@@ -50,14 +54,15 @@
   const bar = document.createElement('div');
   bar.className = 'titlebar';
   bar.innerHTML = `
-    <div class="tb-name" data-tauri-drag-region>Sound FOH</div>
+    <div class="tb-name" data-tauri-drag-region>Sound FOH</div>${isMac ? '' : `
     <button class="tb-btn" data-tb="min" aria-label="최소화" title="최소화">${icons.min}</button>
     <button class="tb-btn" data-tb="max" aria-label="최대화" title="최대화">${icons.max}</button>
-    <button class="tb-btn tb-close" data-tb="close" aria-label="닫기" title="닫기">${icons.close}</button>`;
+    <button class="tb-btn tb-close" data-tb="close" aria-label="닫기" title="닫기">${icons.close}</button>`}`;
   document.body.prepend(bar);
 
   const maxBtn = bar.querySelector('[data-tb="max"]');
   async function syncMax() {
+    if (!maxBtn) return;
     const m = await win.isMaximized().catch(() => false);
     maxBtn.innerHTML = m ? icons.restore : icons.max;
     maxBtn.setAttribute('aria-label', m ? '이전 크기로' : '최대화');
