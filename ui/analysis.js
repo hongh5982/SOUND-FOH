@@ -7,6 +7,7 @@ const ANALYSIS = (() => {
     dipMaxHz: 300,
     balanceDb: 1,       // left/right level difference
     arrivalMs: 0.2,     // left/right arrival difference (about 7 cm)
+    arrivalMaxMs: 5,    // more than this (about 1.7 m) can't be the room: the take is bad, measure again
     bassDecayS: 0.6,    // bass ringing longer than this, and
     bassDecayRatio: 1.5, // this many times the mid-band decay
     maxPeaks: 3, maxDips: 2,
@@ -107,6 +108,50 @@ const ANALYSIS = (() => {
     return [`${fmtF(f)} 근처 고음이 강해요`, '스피커의 고음 특성이나 마이크 방향 때문일 수 있어요.'];
   }
 
+  // ---- lowest note the speaker plays: below it the response falls away by design (a small speaker has no deep bass).
+  // That fall is not a room problem, so nothing below it is called a peak or a dip (same rule as the tuner's lowEnd).
+  function speakerLow(freqs, db) {
+    const per = (freqs.length - 1) / Math.log2(freqs[freqs.length - 1] / freqs[0]), h = Math.max(1, Math.round(per / 6));
+    const s = db.map((_, i) => mean(db.slice(Math.max(0, i - h), i + h + 1)));
+    const ref = mean(between(freqs, db, 200, 2000));
+    // the fall-off runs up from the bottom without a break; a room dip higher up is not the speaker's limit
+    let i = 0;
+    while (i < freqs.length && freqs[i] <= 200 && s[i] < ref - 8) i++;
+    return i ? freqs[i] : 0;
+  }
+
+  // ---- speaker wires swapped (+ and -) on one side ----
+  // First sign: the direct sound of L and R starts in opposite directions. Read on the impulse low-passed to about
+  // 1 kHz (the woofer), over the first 1.5 ms after it arrives, before any reflection. Only a hint: a second
+  // measurement with both speakers (L+R) confirms it (polarityConfirmed).
+  function directSign(t, fs) {
+    const w = Math.max(1, Math.round(0.0005 * fs)), a = Math.max(0, t.peak - Math.round(0.0005 * fs)), b = t.peak + Math.round(0.0015 * fs);
+    let best = 0;
+    for (let i = a; i < b; i++) {
+      let s = 0; for (let k = i - w; k <= i + w; k++) s += t.ir[k] || 0;
+      if (Math.abs(s) > Math.abs(best)) best = s;
+    }
+    return Math.sign(best);
+  }
+  function polaritySuspect(takes, fs) {
+    if (!takes.L || !takes.R) return false;
+    const a = directSign(takes.L, fs), b = directSign(takes.R, fs);
+    return a !== 0 && b !== 0 && a !== b;
+  }
+  // With both speakers playing, in-phase bass adds up; with one speaker's wires swapped it cancels.
+  // ana: the result of run() with L, R and LR. true when L+R bass (50-200 Hz) is clearly below the two speakers' average.
+  const POLARITY_DB = -2;
+  function polarityConfirmed(ana) {
+    const fr = ana.fr; if (!fr.L || !fr.R || !fr.LR) return false;
+    const d = [];
+    FREQS.forEach((f, i) => {
+      if (f < 50 || f > 200) return;
+      const both = 10 * Math.log10((Math.pow(10, fr.L[i] / 10) + Math.pow(10, fr.R[i] / 10)) / 2);
+      d.push(fr.LR[i] - both);
+    });
+    return d.length > 0 && mean(d) < POLARITY_DB;
+  }
+
   // ---- microphone correction: the mic's own response (from its maker's graph) is taken off the measurement ----
   const MIC_MAX_DB = 10;      // one frequency is never corrected by more than this
   const MIC_TAPER_HZ = 8000;  // above this the correction fades to half by 20 kHz when the graph is jagged up there (> 6 dB)
@@ -141,7 +186,7 @@ const ANALYSIS = (() => {
    */
   function run(takes, fs, opts = {}) {
     const mc = micCorrection(opts.mic);
-    const lowHz = Math.max(30, opts.lowHz || 30, mc ? mc.lo : 0);
+    const lowMic = Math.max(30, opts.lowHz || 30, mc ? mc.lo : 0);
     const hiHz = mc && mc.hi < 19000 ? mc.hi : 0;   // the graph stops here: no correction above it
     const chs = ['L', 'R', 'LR'].filter(k => takes[k]);
     const fr = {}, ph = {}, irv = {};
@@ -150,6 +195,10 @@ const ANALYSIS = (() => {
       fr[k] = DSP.response(t.ir, fs, t.peak, FREQS, { smooth: 6 });
       if (mc) fr[k] = fr[k].map((v, i) => v - mc.corr[i]);   // the mic's own response is not the room's
     });
+
+    // the speaker's own lowest note (the higher of the two speakers): below it nothing is judged
+    const spkLow = Math.max(0, ...['L', 'R'].filter(k => fr[k]).map(k => speakerLow(FREQS, fr[k])), chs.length && !fr.L && !fr.R ? speakerLow(FREQS, fr[chs[0]]) : 0);
+    const lowHz = Math.max(lowMic, Math.min(200, spkLow));
 
     // put the two single speakers around 0 dB (200 Hz–2 kHz)
     const refs = ['L', 'R'].filter(k => fr[k]).map(k => mean(between(FREQS, fr[k], 200, 2000)));
@@ -190,17 +239,19 @@ const ANALYSIS = (() => {
         const loud = d > 0 ? 'L' : 'R';
         issues.push({ kind: 'tune', t: d > 0 ? '왼쪽이 오른쪽보다 커요' : '오른쪽이 왼쪽보다 커요', target: [loud],
           why: '스피커 볼륨이나 거리 차이 때문일 수 있어요.', ev: `${loud}이 ${loud === 'L' ? 'R' : 'L'}보다 평균 ${r1(d)} dB 커요.`,
-          fix: `자동 튜닝이 ${loud}을 ${r1(d)} dB 낮춰 맞춰요.`, mark: { tab: 'fr', f: 700, ch: loud }, db: d });
+          fix: `자동 튜닝이 ${loud}을 ${r1(d)} dB 낮춰 맞춰요.`, mark: { tab: 'fr', f: 700, ch: loud }, db: d, type: 'balance' });
       }
     }
+    let arrivalBad = false;
     if (takes.L && takes.R) {
       const dt = takes.R.arrivalMs - takes.L.arrivalMs;
-      if (Math.abs(dt) > LIMITS.arrivalMs) {
+      arrivalBad = Math.abs(dt) > LIMITS.arrivalMaxMs;
+      if (!arrivalBad && Math.abs(dt) > LIMITS.arrivalMs) {
         const late = dt > 0 ? 'R' : 'L', early = late === 'R' ? 'L' : 'R', cm = Math.round(Math.abs(dt) / 1000 * C * 100);
         issues.push({ kind: 'tune', t: `${early === 'L' ? '왼쪽' : '오른쪽'} 소리가 먼저 도착해요`, target: [early],
           why: '듣는 자리가 한쪽 스피커에 더 가까워요.', ev: `${late} 소리가 ${early}보다 ${Math.abs(dt).toFixed(2)} ms(약 ${cm} cm) 늦게 도착해요.`,
           fix: `자동 튜닝이 ${early}을 ${Math.abs(dt).toFixed(2)} ms 늦춰 맞춰요. 의자를 가운데로 옮겨도 좋아요.`,
-          mark: { tab: 'ir', ch: late }, ms: dt });
+          mark: { tab: 'ir', ch: late }, ms: dt, type: 'arrival' });
       }
     }
     // bass dips: in the single speakers (room) or only when both play (the two speakers cancel each other there)
@@ -226,9 +277,17 @@ const ANALYSIS = (() => {
     }
     // tune problems first, then physical ones (numbers on the graphs follow this order)
     issues.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'tune' ? -1 : 1));
-    return { freqs: FREQS, fr, ph, irv, irMs: 10, decay, arrival, issues, ref, lowHz, hiHz, mic: mc ? mc.name : '' };
+    return { freqs: FREQS, fr, ph, irv, irMs: 10, decay, arrival, arrivalBad, issues, ref, lowHz, lowMic, spkLow: Math.round(spkLow), hiHz, mic: mc ? mc.name : '' };
   }
 
-  return { run, LIMITS, FREQS, deviation, extremes, decayTimes, micCorrection };
+    // the problem shown when the swap is confirmed (put first among the things to change by hand)
+  function polarityIssue() {
+    return { kind: 'phys', t: '한쪽 스피커 선의 +와 −가 바뀐 것 같아요', target: ['L', 'R'], polarity: true,
+      why: '두 스피커가 서로 반대로 움직여서, 같이 틀면 저음이 지워져요.',
+      ev: '두 스피커를 같이 틀었을 때 50~200 Hz 저음이 한 대씩 틀 때보다 작아요.',
+      fix: '한쪽 스피커(또는 앰프)의 빨간 선(+)과 검은 선(−)을 바꿔 꽂은 뒤 다시 측정해 주세요.' };
+  }
+
+  return { run, LIMITS, FREQS, deviation, extremes, decayTimes, micCorrection, speakerLow, polaritySuspect, polarityConfirmed, polarityIssue };
 })();
 if (typeof module !== 'undefined') module.exports = ANALYSIS;

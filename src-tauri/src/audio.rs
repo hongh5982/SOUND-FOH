@@ -101,7 +101,8 @@ const TAIL_SECS: f64 = 1.5;
 /// Extra input recorded after the last output sample (output latency + room decay).
 const REC_EXTRA_SECS: f64 = 0.6;
 /// Sync chirp for a mic on another clock (the phone): one at the start, one before each sweep and one at
-/// the end, all from both speakers. The time between the first and the last, as recorded, tells how fast
+/// the end, all from the left speaker only (from both, a speaker wired the wrong way round would cancel it).
+/// The time between the first and the last, as recorded, tells how fast
 /// the phone's clock runs against the PC's; the one before each sweep lines that sweep up on its own, so a
 /// moment of lost audio on the phone between sweeps can't shift one speaker against the other.
 pub const SYNC_SECS: f64 = 0.25;
@@ -168,7 +169,7 @@ fn sync_chirp(fs: u32, amp: f32) -> Vec<f32> {
 
 /// Builds one continuous stereo program (interleaved L,R) for the given phases.
 /// Every sweep in one take shares the same clock, so L, R and L+R line up exactly.
-/// `sync` adds a chirp from both speakers before and after everything else (for the phone mic).
+/// `sync` adds the sync chirps from the left speaker (every take uses them to line the recording up).
 fn build_program(phases: &[String], fs: u32, level: f32, sync: bool) -> (Vec<f32>, Vec<Seg>, f32) {
     let secs = |s: f64| (s * fs as f64).round() as u64;
     let amp = sweep_amp(level);
@@ -209,9 +210,7 @@ fn build_program(phases: &[String], fs: u32, level: f32, sync: bool) -> (Vec<f32
     let mut prog = vec![0f32; pos as usize * 2];
     for s in segs.iter().filter(|s| s.kind == "sync") {
         for (i, v) in chirp.iter().enumerate() {
-            let k = (s.start as usize + i) * 2;
-            prog[k] = *v;
-            prog[k + 1] = *v;
+            prog[(s.start as usize + i) * 2] = *v;
         }
     }
     for s in segs.iter().filter(|s| s.kind == "sweep") {
@@ -646,7 +645,7 @@ mod tests {
         assert_eq!(prog[mid * 2], 0.0);
         // peak stays at the sweep amplitude
         let pk = prog.iter().fold(0f32, |m, v| m.max(v.abs()));
-        assert!((pk - 0.5).abs() < 1e-3, "{pk}");
+        assert!((pk - 0.25).abs() < 1e-3, "{pk}");
     }
 
     #[test]
@@ -659,10 +658,10 @@ mod tests {
         assert_eq!(phs, ["", "start", "start", "noise", "L", "L", "L", "L", "R", "R", "R", "R", "end", "end"]);
         let total: u64 = segs.iter().map(|s| s.len).sum();
         assert_eq!(prog.len() as u64, total * 2);
-        // the chirp plays on both speakers
+        // the chirp plays on the left speaker only
         let s = &segs[1];
         let mid = (s.start + s.len / 2) as usize;
-        assert!(prog[mid * 2].abs() > 0.0 && prog[mid * 2] == prog[mid * 2 + 1]);
+        assert!(prog[mid * 2].abs() > 0.0 && prog[mid * 2 + 1] == 0.0);
         assert_eq!(s.len, 12000);
         // the first samples match ui/sync.js (checked by printing both)
         let c = sync_chirp(48000, 0.5);

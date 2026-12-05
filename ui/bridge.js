@@ -1,5 +1,5 @@
-// Connects the mockup screens to the real audio engine when running inside the Sound FOH app.
-// In a normal browser (no window.__TAURI__) nothing here runs, and the mockup keeps its sample data.
+// Connects the screens (app.html) to the audio engine, Equalizer APO and the app's files.
+// Runs only inside the Sound FOH app (window.__TAURI__); the screens alone do not measure anything.
 (() => {
   const T = window.__TAURI__;
   if (!T || !T.core) return;
@@ -83,16 +83,16 @@
 
   // the screen re-renders often; check the audio after each render
   const baseRender = render;
-  render = function () { baseRender.apply(this, arguments); sync(); phoneLowNote(); };
+  render = function () { baseRender.apply(this, arguments); sync(); phoneLowNote(); kick(); };
   // result screen: say why the lowest bass isn't judged with a phone
   function phoneLowNote() {
-    if (key() !== 'result' || !phoneMic() || !ANA || !(ANA.lowHz > 30)) return;
+    if (key() !== 'result' || !phoneMic() || !ANA || !((ANA.lowMic || ANA.lowHz) > 30)) return;
     const body = document.querySelector('#main .body') || document.querySelector('#main');
     if (!body || body.querySelector('.phone-low')) return;
     const p = document.createElement('p');
     p.className = 'phone-low';
     p.style.cssText = 'color:#8a8a8a;font-size:14px;line-height:1.5;margin:12px 0 0';
-    p.textContent = `휴대폰 마이크는 ${ANA.lowHz} Hz 아래의 아주 낮은 저음을 정확히 듣지 못해서, 그 아래는 문제 찾기와 튜닝에서 뺐어요.`;
+    p.textContent = `휴대폰 마이크는 ${ANA.lowMic || ANA.lowHz} Hz 아래의 아주 낮은 저음을 정확히 듣지 못해서, 그 아래는 문제 찾기와 튜닝에서 뺐어요.`;
     body.appendChild(p);
   }
 
@@ -269,18 +269,20 @@
     RUN.sub = 'stopped'; stopLoop(); render(); note(msg);
   }
 
-  // the take's settings: the phone records by itself, so the PC only plays (with the sync chirps)
+  // the take's settings: the phone records by itself, so the PC only plays. Every take carries the short sync
+  // chirps (start, before each sweep, end): they line the recording up with the speakers' clock, also for a USB
+  // mic whose clock runs a little off the speakers' (ui/sync.js)
   const takeArgs = (phases) => phoneMic()
     ? { output: devId[S.out], input: '', channel: 0, phases, level: Math.max(0, Math.min(1, S.outLvl / 100)), sync: true }
-    : { output: devId[S.out], input: devId[S.inp], channel: chIndex(), phases, level: Math.max(0, Math.min(1, S.outLvl / 100)) };
+    : { output: devId[S.out], input: devId[S.inp], channel: chIndex(), phases, level: Math.max(0, Math.min(1, S.outLvl / 100)), sync: true };
   const micReady = () => phoneMic() ? PH.connected && PH.state !== 'idle' && PH.state !== 'error' : devId[S.inp] && chIndex() >= 0;
 
-  async function startTake(list) {
+  async function startTake(list, quick) {
     if (!devId[S.out] || !micReady()) return fail(phoneMic() ? PHONE_GONE : '출력 장치와 마이크를 먼저 골라 주세요.');
     Object.assign(TAKE, { on: true, layout: null, played: 0, done: false, err: null, meter: -120, t0: performance.now(), busy: false, finishing: false, noisePeak: -120, phone: phoneMic(), rid: 0 });
     try {
       await clearCorrection();      // measure the speakers as they are, without Sound FOH's correction
-      await countdown('측정 시작까지');
+      if (!quick) await countdown('측정 시작까지');
       if (!TAKE.on) return;
       if (TAKE.phone) TAKE.rid = await phoneBegin(() => TAKE.on);
       if (!TAKE.on) return;
@@ -290,21 +292,19 @@
     } catch (e) { fail('측정을 시작할 수 없어요: ' + e); }
   }
 
-  const baseStartRun = startRun;
-  // step 1 of the shake check: a full run measures every speaker twice (the second result replaces the first)
-  const passesOf = (list) => [...list, ...list.filter(k => k !== 'noise')];
-  startRun = function (list, retry) {
-    if (retry) RUN.round++; else { resetRun(); Object.keys(TAKES).forEach(k => delete TAKES[k]); list = passesOf(list); }
+  // a full run: room noise, L, R (one pass each; the movement check is done by the tuning's check measurement).
+  // quick: the extra L+R take when the analysis suspects swapped speaker wires (no countdown)
+  startRun = function (list, retry, quick) {
+    if (retry) RUN.round++; else { resetRun(); resetTune(); Object.keys(TAKES).forEach(k => delete TAKES[k]); }
     RUN.queue = list; RUN.qi = 0; RUN.accepted = false;
     list.forEach(k => Object.assign(RUN.res[k], { state: 'wait', peak: -99, clip: false, event: false, db: null, snr: null, fr: null, shake: false }));
     S.step = STEPS.indexOf('run'); S.reached = Math.max(S.reached, S.step);
     RUN.sub = 'gap'; RUN.prog = 0;
     TAKE.layout = null;
     render();
-    startTake(list);
+    startTake(list, quick);
   };
   // "이어서 측정" starts a new take from the step that was stopped (room noise is checked again)
-  const baseBeginPhase = beginPhase;
   beginPhase = function () {
     // a stopped take is never analysed, so every sweep without a result is measured again
     const rest = SWEEPS.filter(k => RUN.queue.includes(k) && !RUN.res[k].fr);
@@ -320,7 +320,6 @@
     }).catch(e => { TAKE.err = String(e); }).finally(() => { TAKE.busy = false; });
   }
 
-  const baseRunTick = runTick;
   runTick = function () {
     if (!active() || !TAKE.on || !TAKE.layout || TAKE.finishing) return;
     poll();
@@ -390,44 +389,63 @@
     RUN.queue.forEach(k => { RUN.res[k].state = 'done'; });
     RUN.sub = 'xfer'; RUN.prog = 0; stopLoop(); render();
     const L = TAKE.layout;
-    let got, al;
+    let got;
     try {
       got = await phoneCollect(TAKE.rid, () => TAKE.on && RUN.sub === 'xfer');
       if (!got) return;
-      al = SYNC.align(got.data, got.rate, L);
     } catch (e) {
       return fail(errText(e));
     } finally {
       invoke('measure_stop');
     }
     TAKE.on = false;
-    RUN.sub = 'done'; render();
-    try {
-      analyse(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), { rate: got.rate, ppm: +al.ppm.toFixed(1), startS: +al.start.toFixed(3), clear: Math.round(al.clear), jumpMs: +al.jumpMs.toFixed(2) });
-    } catch (e) {
-      return fail('측정 결과를 계산하지 못했어요: ' + e);
-    }
-    if (key() === 'run' && RUN.sub === 'done') go(STEPS.indexOf('check'));
+    await afterTake(got.data, got.rate, L);
   }
 
   async function finish() {
     TAKE.finishing = true;
     RUN.queue.forEach(k => { RUN.res[k].state = 'done'; });
     RUN.sub = 'done'; stopLoop(); render();
+    const L = TAKE.layout;
+    let data;
     try {
-      const buf = await invoke('measure_take');
-      const st = await invoke('measure_status');
-      analyse(new Float32Array(buf), st.offset);
+      data = new Float32Array(await invoke('measure_take'));
     } catch (e) {
-      return fail('측정 결과를 계산하지 못했어요: ' + e);
+      return fail(errText(e));
     } finally {
       TAKE.on = false; invoke('measure_stop');
     }
-    if (key() === 'run' && RUN.sub === 'done') go(STEPS.indexOf('check'));
+    await afterTake(data, L.in_rate, L);
+  }
+
+  // a recorded take: line it up on the speakers' clock and analyse it (in the worker), then go on
+  // (window.measured in app.html decides where)
+  async function afterTake(data, rate, L) {
+    RUN.sub = 'done'; render();
+    await wait(30);                // let "결과를 확인하는 중…" show first (matters when the sums run on the page)
+    try {
+      const { t, sync } = await work('take', data, rate, L, RUN.res.noise.db);
+      await analyse(t, L, sync);
+    } catch (e) {
+      // the clock line-up says in words what went wrong (e.g. the chirps weren't heard)
+      return fail(/[가-힣]/.test(String(e && e.message)) ? errText(e) : '측정 결과를 계산하지 못했어요: ' + e);
+    }
+    if (key() !== 'run' || RUN.sub !== 'done') return;
+    const lr = RUN.queue.includes('LR');
+    // swapped wires? only a hint from L and R; one more short take with both speakers settles it
+    if (!lr && !evaluate().problems.length && ANALYSIS.polaritySuspect(TAKES, ANA_FS)) return startRun(['LR'], true, true);
+    if (lr && ANALYSIS.polarityConfirmed(ANA)) {
+      // the bass hole when both play is the swapped wire itself: show that one cause instead
+      const keep = ANA.issues.filter(it => !(it.kind === 'phys' && /^L\+R /.test(it.ev)));
+      keep.push(ANALYSIS.polarityIssue());
+      ANA.issues = keep; ISSUES.length = 0; keep.forEach(it => ISSUES.push(it));
+    }
+    measured();
   }
 
   // the shake check: how far two responses of the same speaker differ, in dB, 200 Hz to 5 kHz.
   // A steady level change is left out (it is not a movement), so only the shape of the difference counts.
+  // The tuning's check measurement is compared with the first one after taking the correction's own change off.
   const SHAKE_DB = 1.5; // starting value; tune on a real PC (still hold ~0.2 dB, moved ~2.5 dB)
   function shakeDiff(a, b, freqs) {
     const d = [];
@@ -437,51 +455,40 @@
     return d.reduce((x, y) => x + Math.abs(y - m), 0) / d.length;
   }
 
-  // linear resampling when the mic runs at another sample rate than the speakers
-  function resample(x, from, to) {
-    const n = Math.floor(x.length * to / from), y = new Float32Array(n), k = from / to;
-    for (let i = 0; i < n; i++) { const p = i * k, j = Math.floor(p), f = p - j; y[i] = (x[j] || 0) * (1 - f) + (x[j + 1] || 0) * f; }
-    return y;
+  // the sums of one take and of the analysis live in measure.js / analysis.js and run in a worker (worker.js),
+  // so the screen keeps moving; if the worker can't start, they run here instead
+  const WORKER_FILES = ['dsp.js', 'analysis.js', 'sync.js', 'measure.js', 'worker.js'];
+  const WK = { w: null, start: null, n: 0, wait: new Map(), off: false };
+  function workerStart() {
+    if (WK.start) return WK.start;
+    WK.start = (async () => {
+      const text = (n) => (window.sfohAsset ? window.sfohAsset(n) : Promise.resolve(n)).then(u => fetch(u)).then(r => { if (!r.ok) throw new Error(n); return r.text(); });
+      const parts = await Promise.all(WORKER_FILES.map(text));
+      const w = new Worker(URL.createObjectURL(new Blob([parts.join('\n;\n')], { type: 'text/javascript' })));
+      w.onmessage = (e) => { const j = WK.wait.get(e.data.id); if (!j) return; WK.wait.delete(e.data.id); if (e.data.err != null) j.no(new Error(e.data.err)); else j.ok(e.data.r); };
+      // the worker itself broke (not an error in a sum): finish what waits here, and stop using it
+      w.onerror = (e) => { console.warn('analysis worker', e.message); WK.off = true; w.terminate(); WK.wait.forEach(j => j.local()); WK.wait.clear(); };
+      WK.w = w; return w;
+    })().catch(e => { console.warn('analysis worker unavailable', e); WK.off = true; return null; });
+    return WK.start;
   }
-
-  // turns one recorded take into an impulse response and level readings per sweep
-  function readTake(rec, offset, L, noiseFallback) {
-    const fs = L.out_rate;
-    if (L.in_rate !== fs) { rec = resample(rec, L.in_rate, fs); offset = Math.round(offset * fs / L.in_rate); }
-    const at = (s) => offset + s;   // program sample -> recording sample (same clock offset for the whole take)
-    const sw = DSP.sweep(fs, 5, 20, 20000, L.sweep_amp);
-    const freqs = DSP.logFreqs(240, 20, 20000), margin = Math.round(0.05 * fs);
-    const nz = L.segs.find(s => s.kind === 'noise');
-    let noiseDb = null;
-    if (nz) {
-      const a = Math.max(0, at(nz.start + Math.round(0.25 * fs))), b = Math.min(rec.length, at(nz.start + nz.len));
-      noiseDb = DSP.dbfs(DSP.rms(rec, a, b));
-    }
-    const nDb = noiseDb ?? noiseFallback ?? -90, runs = {}, runs2 = {}, seen = {};
-    L.segs.filter(s => s.kind === 'sweep').forEach(s => {
-      // the first pass of a speaker goes to runs, the second pass to runs2 (for the shake check)
-      const pass = seen[s.phase] = (seen[s.phase] || 0) + 1, dst = pass === 1 ? runs : runs2;
-      const tail = L.segs.find(t => t.kind === 'tail' && t.phase === s.phase);
-      const a = Math.max(0, at(s.start) - margin), b = Math.min(rec.length, at(s.start + s.len + (tail ? tail.len : 0)));
-      const chunk = rec.subarray(a, b);
-      let pk = 0, hard = 0;
-      for (let i = 0; i < chunk.length; i++) { const v = Math.abs(chunk[i]); if (v > pk) pk = v; if (v >= 0.99) hard++; }
-      const sigDb = DSP.dbfs(DSP.rms(rec, Math.max(0, at(s.start)), Math.min(rec.length, at(s.start + s.len))));
-      const ir = DSP.deconvolve(chunk, sw, fs), p = DSP.peakIndex(ir, chunk.length);
-      dst[s.phase] = {
-        ir, peak: p, peakDb: DSP.dbfs(pk), clip: hard >= 3, snr: sigDb - nDb,
-        delayMs: (p - (at(s.start) - a)) / fs * 1000, db: DSP.response(ir, fs, p, freqs, { smooth: 6 }),
-      };
+  const LOCAL = { take: (...a) => MEASURE.take(...a), run: (...a) => ANALYSIS.run(...a) };
+  async function work(op, ...args) {
+    const w = WK.off ? null : await workerStart();
+    if (!w || WK.off) return LOCAL[op](...args);
+    return new Promise((ok, no) => {
+      const id = ++WK.n;
+      WK.wait.set(id, { ok, no, local: () => { try { ok(LOCAL[op](...args)); } catch (e) { no(e); } } });
+      w.postMessage({ id, op, args });
     });
-    return { fs, freqs, noiseDb, runs, runs2 };
   }
 
-  function analyse(rec, offset, L = TAKE.layout, phone = null) {
-    const t = readTake(rec, offset, L, RUN.res.noise.db), fs = t.fs, freqs = t.freqs;
+  async function analyse(t, L, phone = null) {
+    const fs = t.fs, freqs = t.freqs, offset = 0;
     // timing: how long after the recording started the speaker sound started (ms), kept with the saved run
     const out = { when: new Date().toISOString(), outRate: L.out_rate, inRate: L.in_rate, level: S.outLvl, offset, startMs: +(offset / L.in_rate * 1000).toFixed(1), runs: {} };
-    // phone mic: its sample rate, how far its clock was off (ppm) and when the first sync chirp arrived
-    if (phone) out.phone = phone;
+    // the mic's sample rate, how far its clock was off (ppm) and when the first sync chirp arrived
+    if (phone) { out.sync = phone; if (phoneMic()) out.phone = phone; }
     if (t.noiseDb != null) {
       RUN.res.noise.db = t.noiseDb; RUN.res.noise.state = 'done';
       out.noiseDb = +t.noiseDb.toFixed(1);
@@ -489,24 +496,21 @@
     const takes = {};
     Object.entries(t.runs).forEach(([ph, x]) => {
       const r = RUN.res[ph];
-      Object.assign(r, { state: 'done', peak: x.peakDb, clip: x.clip, event: false, snr: x.snr, delayMs: x.delayMs, fr: { freqs, db: x.db } });
+      // played too loud counts as distorted, the same as clipping: the level has to come down
+      Object.assign(r, { state: 'done', peak: x.peakDb, clip: x.clip || x.dist, event: x.event, snr: x.snr, delayMs: x.delayMs, fr: { freqs, db: x.db }, shake: false });
       takes[ph] = { ir: x.ir, peak: x.peak, arrivalMs: x.delayMs };
-      out.runs[ph] = { peakDb: +x.peakDb.toFixed(1), clip: x.clip, snr: +x.snr.toFixed(1), delayMs: +x.delayMs.toFixed(2), db: x.db.map(v => +v.toFixed(2)) };
+      out.runs[ph] = { peakDb: +x.peakDb.toFixed(1), clip: x.clip, snr: +x.snr.toFixed(1), delayMs: +x.delayMs.toFixed(2),
+        tailDb: x.tailDb == null ? null : +x.tailDb.toFixed(1), distDb: +x.distDb.toFixed(1), db: x.db.map(v => +v.toFixed(2)) };
     });
     out.freqs = freqs.map(f => +f.toFixed(1));
-    // shake check: the same speaker measured twice should give the same response; the second pass is kept
-    // only for comparison and the first one is still the saved result
-    out.shake = {};
-    Object.keys(t.runs2 || {}).forEach(ph => {
-      if (!t.runs[ph]) return;
-      const d = shakeDiff(t.runs[ph].db, t.runs2[ph].db, freqs);
-      out.shake[ph] = +d.toFixed(2);
-      RUN.res[ph].shake = d > SHAKE_DB;
-    });
+    // the two speakers can't arrive this far apart in a room: the take is bad (mic moved, audio broke off)
+    const both = Object.assign({}, TAKES, takes);
+    if (both.L && both.R && Math.abs(both.R.arrivalMs - both.L.arrivalMs) > ANALYSIS.LIMITS.arrivalMaxMs)
+      throw new Error('왼쪽과 오른쪽 소리가 도착하는 시간이 너무 많이 달라요. 마이크가 움직였거나 녹음이 끊겼을 수 있어요. 마이크를 고정하고 다시 측정해 주세요.');
     // a re-measure only redoes some speakers: keep the last good take of the others
     Object.keys(takes).forEach(k => { TAKES[k] = takes[k]; });
-    showAnalysis(fs);
-    out.mic = ANA.mic || '';
+    await showAnalysis(fs);
+    out.mic = ANA.mic || ''; out.spkLow = ANA.spkLow;
     out.issues = ISSUES.map(it => ({ kind: it.kind, t: it.t, ev: it.ev }));
     out.decay = ANA.decay; out.arrival = ANA.arrival;
     invoke('save_measurement', { json: JSON.stringify(out) }).catch(() => {});
@@ -515,8 +519,10 @@
 
   // ---------- results: problems and graphs from the real takes ----------
   const TAKES = {};
-  function showAnalysis(fs) {
-    ANA = ANALYSIS.run(TAKES, fs, micOpts());
+  let ANA_FS = 48000;
+  async function showAnalysis(fs) {
+    ANA_FS = fs;
+    ANA = await work('run', TAKES, fs, micOpts());
     ISSUES.length = 0;
     ANA.issues.forEach(it => ISSUES.push(it));
     S.openIssue = null; S.dIssue = null;
@@ -525,7 +531,7 @@
   // the impulse tab says which speaker arrives first, for the measurement on screen
   window.anaText = anaText;
   function anaText() {
-    const a = ANA.arrival || {}, tab = TABS.find(t => t[0] === 'ir');
+    const a = (ANA && ANA.arrival) || {}, tab = TABS.find(t => t[0] === 'ir');
     if (tab && a.L != null && a.R != null) {
       const d = a.R - a.L;
       tab[2] = Math.abs(d) < 0.05 ? '소리가 마이크에 도착한 순간이에요. L과 R이 거의 동시에 도착해요.'
@@ -575,6 +581,15 @@
     await invoke('eapo_write', { text });
     EAPO.applied = text;
   }
+  // Equalizer APO reads one config for every speaker it is switched on for. "Device:" limits what follows
+  // to the one speaker (its Windows id), and "Device: all" ends that, so other devices stay untouched.
+  // A PC where the id doesn't match (seen on the first tuning) writes without it from then on.
+  function scoped(text, guid) {
+    if (!text || !guid || store('sfoh-nodevice')) return text;
+    const pat = String(guid).replace(/[^\w{}.\-]/g, '');
+    return pat ? `Device: ${pat}\r\n${text}Device: all\r\n` : text;
+  }
+  const outGuid = () => (EAPO.st[devId[S.out]] || {}).guid || '';
   async function clearCorrection() {
     const dev = devId[S.out]; if (!dev) return;
     const st = EAPO.st[dev] || await eapoStatus(dev);
@@ -698,19 +713,6 @@
     p.textContent = msg;
   }
 
-  // ---------- developer mode: the saved measurement stands in for a live take ----------
-  let DEV_USED = false;
-  window.devSkip = () => {
-    const m = window.DEV && DEV.meas; if (!m || !DEV.on()) return false;
-    stopLoop(); resetRun();
-    ANA = JSON.parse(JSON.stringify(m));
-    ISSUES.length = 0; ANA.issues.forEach(it => ISSUES.push(it));
-    S.openIssue = null; S.dIssue = null; anaText();
-    DEV_USED = true;
-    return true;
-  };
-  window.devOff = () => { DEV_USED = false; };
-
   // ---------- check measurements during tuning ----------
   const CHECK = { on: false };
   const tuneAlive = () => key() === 'tune' && TUNE.sub === 'run';
@@ -718,11 +720,11 @@
     const live = () => TUNE.id === id && tuneAlive();
     CHECK.on = true;
     try {
-      await countdown('확인 측정까지');
-      if (!live()) return null;
+      // no countdown: the check follows the measurement and the correction straight away
       const phone = phoneMic();
       if (phone) { if (!micReady()) throw new Error(PHONE_GONE); CHECK.rid = await phoneBegin(live); if (!live()) return null; }
-      const L = await invoke('measure_start', takeArgs(['noise', 'L', 'R']));
+      // L and R only: the room noise from the first measurement is used again
+      const L = await invoke('measure_start', takeArgs(['L', 'R']));
       const t0 = performance.now(), limit = L.total / L.out_rate * 1000 + 6000;
       for (;;) {
         await wait(120);
@@ -734,12 +736,11 @@
         if (st.done && phone) {
           const got = await phoneCollect(CHECK.rid, live);
           if (!got) return null;
-          const al = SYNC.align(got.data, got.rate, L);
-          return readTake(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), RUN.res.noise.db);
+          return (await work('take', got.data, got.rate, L, RUN.res.noise.db)).t;
         }
         if (st.done) {
-          const buf = await invoke('measure_take'), st2 = await invoke('measure_status');
-          return readTake(new Float32Array(buf), st2.offset, L, RUN.res.noise.db);
+          const data = new Float32Array(await invoke('measure_take'));
+          return (await work('take', data, L.in_rate, L, RUN.res.noise.db)).t;
         }
         if (st.played === 0 && performance.now() - t0 > 4000) throw new Error('스피커로 소리를 보낼 수 없어요.');
         if (performance.now() - t0 > limit) throw new Error('마이크 소리가 들어오지 않아요.');
@@ -751,17 +752,17 @@
   }
 
   // ---------- auto tuning: calculate, apply, check; up to three rounds ----------
-  const baseStartTune = startTune, baseTuneTick = tuneTick, baseTuneTarget = tuneTarget;
-  tuneTarget = function () { return TUNE.real ? ['L', 'R'] : baseTuneTarget(); };
   tuneTick = function () {
-    if (!TUNE.real) return baseTuneTick();
     if (TUNE.sub !== 'run') return stopLoop();
     if (TPH[TUNE.ph][0] !== 'verify') TUNE.prog = Math.min(0.95, (performance.now() - TUNE.t0) / TPH[TUNE.ph][2]);
     const bar = $('#tpg'); if (bar) bar.style.width = (TUNE.prog * 100) + '%';
   };
   startTune = function (retry) {
-    if (!realTune()) return baseStartTune(retry);
     stopLoop(); resetTune();
+    if (!realTune()) {
+      Object.assign(TUNE, { sub: 'fail', err: '스피커나 마이크를 찾지 못했어요. 장치 연결을 확인하고 다시 측정해 주세요.', reverted: true, retried: !!retry });
+      return render();
+    }
     const id = (TUNE.id || 0) + 1;
     Object.assign(TUNE, { id, real: true, retried: !!retry, base: ANA, plan: null, pred: null, after: null, err: '', applied: false, before: EAPO.applied });
     TUNE.t0 = performance.now(); render(); loop(tuneTick);
@@ -772,25 +773,21 @@
     const phase = (ph) => { TUNE.ph = ph; TUNE.t0 = performance.now(); TUNE.prog = 0; render(); };
     const base = TUNE.base, issues = ISSUES.slice();
     let plan = null, last = base;
+    // Did the mic or the person move between the first measurement and this check? With the correction's own
+    // change taken off, each speaker should measure as it did before.
+    const moved = (a) => ['L', 'R'].some(c => {
+      if (!base.fr[c] || !a.fr[c] || !plan.ch[c]) return false;
+      const s = TUNER.sumDb(plan.ch[c].filters, base.freqs), want = base.fr[c].map((v, i) => v + s[i]);
+      return shakeDiff(a.fr[c], want, base.freqs) > SHAKE_DB;
+    });
+    const MOVED = '측정하는 동안 마이크나 몸이 움직였어요. 마이크를 고정하고 처음부터 다시 측정해 주세요.';
     const check = async () => {
       phase(2);
-      if (DEV_USED) {
-        // developer mode: no new take. The check is the saved measurement with this correction added on.
-        await wait(900);
-        if (!live()) return null;
-        const fr = {};
-        ['L', 'R'].forEach(c => {
-          if (!base.fr[c]) return;
-          if (plan.ch[c]) { const s = TUNER.sumDb(plan.ch[c].filters, base.freqs); fr[c] = base.fr[c].map((v, i) => v + s[i] + plan.ch[c].gain); }
-          else fr[c] = base.fr[c].slice();
-        });
-        return { freqs: base.freqs, fr, ph: base.ph, irv: base.irv, irMs: base.irMs, decay: base.decay, arrival: base.arrival, issues: base.issues, ref: base.ref };
-      }
       const t = await recordCheck(id);
       if (!t || !live()) return null;
       const takes = {};
       Object.entries(t.runs).forEach(([ph, x]) => { takes[ph] = { ir: x.ir, peak: x.peak, arrivalMs: x.delayMs }; });
-      return ANALYSIS.run(takes, t.fs, micOpts());
+      return work('run', takes, t.fs, micOpts());
     };
     // The correction didn't change the sound: the driver needs Equalizer APO attached another way.
     // Try the other ways; then a PC restart; after that, say the device can't be used.
@@ -824,28 +821,40 @@
       for (let round = 1; round <= TMAX; round++) {
         TUNE.round = round; phase(0);
         plan = round === 1 ? TUNER.first(base) : TUNER.refine(plan, last);
-        await wait(round === 1 ? 900 : 600);
+        await wait(300);                       // long enough to see the step; the calculation itself takes a few ms
         if (!live()) return;
         phase(1);
         if (round === 1) await ensureEapo(devId[S.out]);
         if (!live()) return;
-        await writeCorrection(TUNER.text(plan));
+        await writeCorrection(scoped(TUNER.text(plan), outGuid()));
         Object.assign(TUNE, { plan, applied: true, amt: 1, pred: TUNER.predict(base, plan) });
         await wait(1500);                      // Equalizer APO picks the new file up by itself
         if (!live()) return;
         last = await check();
         if (!last) return;
         if (round === 1) {
-          const ok = TUNER.applied(base, last, plan);
+          let ok = TUNER.applied(base, last, plan);
+          // not heard with the speaker named: try once without the name before changing how Equalizer APO is attached
+          if (ok === false && !store('sfoh-nodevice') && outGuid()) {
+            store('sfoh-nodevice', '1');
+            await writeCorrection(TUNER.text(plan));
+            await wait(1500);
+            if (!live()) return;
+            const a = await check();
+            if (!a) return;
+            ok = TUNER.applied(base, a, plan);
+            if (ok === false) store('sfoh-nodevice', null); else last = a;
+          }
           if (ok === false) { last = await reattach(); if (!last) return; }
           else if (ok) store('sfoh-noapo-' + (EAPO.st[devId[S.out]]?.guid || devId[S.out]), null);
         }
+        if (moved(last)) { TUNE.shake = true; throw new Error(MOVED); }
         TUNE.after = last;
         TUNE.done = TUNER.fixed(issues, last);
         console.log('tune round', round, TUNER.text(plan), last);
         if (TUNER.good(last, plan)) break;
       }
-      TUNE.sub = 'done'; stopLoop(); render();
+      stopLoop(); finishTune();
     } catch (e) {
       if (TUNE.id !== id) return;
       // put back what was there before, so a failed tuning changes nothing
@@ -867,10 +876,13 @@
     const after = TUNE.after ? TUNE.after.fr : TUNE.pred || {};
     PROF.forEach(p => p.cur = false);
     PROF.unshift({
-      name, date: new Date().toLocaleDateString('ko-KR'), dev: out ? out.name : '기본 출력 장치', cur: true,
+      name, date: new Date().toLocaleDateString('ko-KR'), dev: out ? out.name : '기본 출력 장치', guid: outGuid() || undefined, cur: true,
       plan: TUNE.applied ? TUNE.plan : null,
       before: { L: r2(TUNE.base.fr.L), R: r2(TUNE.base.fr.R) }, after: { L: r2(after.L), R: r2(after.R) },
       meas: keepAna(TUNE.base),
+      // for the measurement report: which problems the check measurement found fixed, and the timing after
+      done: TUNE.applied && Array.isArray(TUNE.done) ? TUNE.done.slice() : undefined,
+      afterArr: TUNE.after && TUNE.after.arrival ? { L: TUNE.after.arrival.L, R: TUNE.after.arrival.R } : undefined,
     });
     S.profName = name; EQ.corr = true;
   };
@@ -898,20 +910,40 @@
     bands.forEach(b => out.push(`Filter: ON PK Fc ${Math.round(b.f)} Hz Gain ${b.g.toFixed(1)} dB Q ${b.q.toFixed(2)}`));
     return out.join('\r\n') + '\r\n';
   }
+  // both go to the current profile's speaker only (see scoped)
   function soundText() {
     const c = curProf(), corr = EQ.corr && c && c.plan ? TUNER.text(c.plan) : '';
-    return corr + musicText();
+    return scoped(corr + musicText(), c && c.guid);
+  }
+  // profiles from before v0.14 have no speaker id: look it up once by the speaker's name
+  async function fillGuids() {
+    for (const p of PROF) {
+      if (p.guid || !p.dev) continue;
+      const o = OUTPUTS.find(d => d.name === p.dev), dev = o && devId[o.id];
+      if (!dev) continue;
+      const st = EAPO.st[dev] || await eapoStatus(dev);
+      if (st.guid) p.guid = st.guid;
+    }
   }
   let failAt = 0;
   function keepSound() {
-    if (!loaded || !['menu', 'profiles', 'settings', 'done'].includes(key())) return;
+    if (!loaded || !['menu', 'profiles', 'settings', 'done', 'report'].includes(key())) return;
     const want = soundText();
-    if (want === EAPO.applied || EAPO.writing || performance.now() - failAt < 5000) return;
+    if (want === EAPO.applied) return;
+    if (EAPO.writing) return;                                  // looked at again once that write ends
+    const left = 5000 - (performance.now() - failAt);
+    if (left > 0) { setTimeout(kick, left + 10); return; }     // a failed write is tried again after 5 s
     EAPO.writing = true;
     invoke('eapo_write', { text: want })
       .then(() => { EAPO.applied = want; EAPO.seen = true; })
       .catch(() => { failAt = performance.now(); })
-      .finally(() => { EAPO.writing = false; });
+      .finally(() => { EAPO.writing = false; kick(); });
+  }
+  // one save pass a short moment after something changed
+  let kickT = 0;
+  function kick() {
+    if (kickT) return;
+    kickT = setTimeout(() => { kickT = 0; keepEq(); keepSound(); keepSetup(); }, 40);
   }
 
   // ---------- music EQ and my presets: kept in the app's data folder ----------
@@ -966,18 +998,31 @@
     else if (S.ch && !inp.ch.includes(S.ch)) S.ch = inp.ch[0];
     setupSaved = setupJson();
   }
-  // "새로 측정해서 만들기" with a saved device that is not plugged in now: pick the devices first
+  // settings: is Equalizer APO switched on for the chosen speaker? (read once per visit of the screen)
+  let eqAsk = null;
+  window.eqStatus = () => {
+    const dev = devId[S.out];
+    if (!dev) return '<span class="stat warn"><i></i>출력 장치를 골라 주세요</span>';
+    const st = EAPO.st[dev];
+    if (!st && eqAsk !== dev) { eqAsk = dev; eapoStatus(dev).then(() => { if (key() === 'settings') render(); }); }
+    if (!st) return '<span class="stat">확인 중…</span>';
+    return st.enabled ? '<span class="stat ok"><i></i>시스템에 적용 중</span>' : '<span class="stat warn"><i></i>꺼져 있어요 · 다시 측정하면 켜져요</span>';
+  };
+  // "모든 프로필과 설정 지우기" also takes the correction and the music EQ off the speaker
+  window.addEventListener('click', (e) => {
+    if (!(e.target.closest && e.target.closest('[data-act="resetok"]'))) return;
+    invoke('eapo_write', { text: '' }).then(() => { EAPO.applied = ''; }).catch(() => {});
+  }, true);
+  // measuring again starts at the mic type (app.html); a phone that is no longer linked shows its QR again
   window.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('[data-act="newprof"]');
-    if (!b || (devId[S.out] && (phoneMic() ? micReady() : devId[S.inp]))) return;
-    e.stopPropagation(); e.preventDefault();
-    S.newProf = true; stopLoop(); resetRun(); S.openIssue = null; S.checks = [false, false, false, false];
-    if (phoneMic() && !micReady()) S.phoneLinked = false;
-    go(STEPS.indexOf(devId[S.out] ? 'input' : 'output'));
+    if (b && phoneMic() && !micReady()) S.phoneLinked = false;
   }, true);
 
-  // dragging a point changes the EQ without a full redraw, so check a few times a second
-  setInterval(() => { keepEq(); keepSound(); keepSetup(); }, 40);
+  // saving follows changes: after each redraw and each input (dragging an EQ point changes it without a
+  // full redraw), batched to one save per 40 ms. Nothing runs while the app sits still.
+  ['input', 'change', 'keyup', 'pointerup'].forEach(t => window.addEventListener(t, kick, true));
+  window.addEventListener('pointermove', (e) => { if (e.buttons) kick(); }, true);
 
   async function loadProfiles() {
     try {
@@ -998,26 +1043,41 @@
     if (key() === 'settings' && devId[S.out] && !XS.busy) exclCheck(devId[S.out]).then(() => { if (EXCL[devId[S.out]] === false && XS.err) { XS.err = ''; render(); } });
   });
 
-  // in the app, the sample-data bar is only for screens that are not real yet
-  const baseMock = renderMock;
-  renderMock = function () {
-    baseMock();
-    const m = document.getElementById('mock');
-    if (m) m.lastElementChild.remove();
-  };
-
   // ---------- start: straight to the main menu once a profile exists ----------
   async function boot() {
-    await loadDevices();
-    await Promise.all([loadProfiles(), loadEq()]);
-    const setup = await loadSetup();
+    const t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
+    const T = {};
+    const timed = (k, p) => p.finally(() => { T[k] = ms(); });
+    const [, , , setup] = await Promise.all([timed('devices', loadDevices()), timed('profiles', loadProfiles()), timed('eq', loadEq()), timed('setup', loadSetup())]);
     setupLoaded = true;
+    let to = 'start';
     if (curProf() && setup && key() === 'start') {
+      // measured before: the logo fades out straight into the main menu ("시작하기" never shows)
       applySetup(setup);
-      $('#app').classList.remove('splashing'); $('#splash').classList.add('out');
       S.reached = STEPS.indexOf('menu');
-      go(STEPS.indexOf('menu'));
+      to = 'menu';
+      const app = $('#app'), sp = $('#splash'), fast = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      await wait(Math.max(0, 700 - performance.now()));          // let the logo be seen for a moment
+      sp.classList.add('out');
+      setTimeout(() => {
+        if (key() !== 'start') return;
+        app.classList.remove('splashing'); app.classList.add('enter'); go(STEPS.indexOf('menu'));
+        requestAnimationFrame(() => requestAnimationFrame(() => app.classList.remove('enter')));
+      }, fast ? 0 : 800);
+    } else {
+      // first start: load the 3D room now; the start button fades in when it is ready
+      if (window.sfohStartModels) window.sfohStartModels();
+      SPLASH.boot = true; splashCheck();
     }
+    window.SFOH_BOOTED = to;
+    window.dispatchEvent(new Event('sfoh-booted'));
+    kick();
+    setTimeout(workerStart, 2000);   // ready before the first measurement, after the start is done
+    fillGuids().then(kick).catch(() => {});
+    // start-up timing for finding slow PCs later: startup.log in the app's data folder
+    const log = (line) => invoke('log_startup', { line: `${new Date().toISOString()} ${line}` }).catch(() => {});
+    log(`ready ${Math.round(performance.now())}ms after page start (boot ${ms()}ms: devices ${T.devices}, profiles ${T.profiles}, eq ${T.eq}, setup ${T.setup}) -> ${to}`);
+    window.addEventListener('sfoh-models', (e) => log(`3D models ${Math.round(performance.now())}ms after page start (loading took ${e.detail}ms)`), { once: true });
     // still waiting for a restart from before (the mark is cleared once the PC has restarted)
     invoke('restart_pending').then(p => { if (p) restartLock(); }).catch(() => {});
   }

@@ -226,6 +226,21 @@ async fn setup_save(app: tauri::AppHandle, json: String) -> Result<(), String> {
     write_json(&app, "setup.json", json)
 }
 
+/// One line of start-up timing, added to startup.log in the app's data folder (kept under ~64 KB).
+#[tauri::command]
+async fn log_startup(app: tauri::AppHandle, line: String) -> Result<(), String> {
+    use std::io::Write;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let p = dir.join("startup.log");
+    if std::fs::metadata(&p).map_or(false, |m| m.len() > 64 * 1024) {
+        let _ = std::fs::remove_file(&p);
+    }
+    let line: String = line.chars().filter(|c| !c.is_control()).take(400).collect();
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).map_err(|e| e.to_string())?;
+    writeln!(f, "{line}").map_err(|e| e.to_string())
+}
+
 // ---------- screen files downloaded after the install (ui/index.html reads them) ----------
 /// Returns one file from the app's data folder, ui/. None when there is no such file. Only plain names
 /// (letters, digits, . - _ and /) are allowed, so nothing outside that folder can be read.
@@ -330,6 +345,7 @@ pub fn run() {
             ui_overlay_read,
             setup_load,
             setup_save,
+            log_startup,
             restart_mark,
             restart_pending,
             system_restart

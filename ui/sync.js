@@ -1,13 +1,15 @@
-// ---- Lining a phone recording up with the PC's clock ----
-// The phone records on its own clock: it starts at an unknown moment, may run at another sample rate,
-// and its crystal is off from the PC's by up to a few hundred ppm. The PC plays a short chirp from both
-// speakers at the start, before each sweep and at the end (see sync_chirp in audio.rs). The first and the
-// last chirp give how fast the phone's clock runs; the chirp before each sweep places that sweep, so a
-// moment of audio the phone lost between sweeps doesn't move one speaker against the other.
-// The recording is then resampled onto the PC's clock, so the rest of the analysis can treat it like a
-// take from a mic plugged into the PC (offset 0, same sample rate).
+// ---- Lining a recording up with the speakers' clock ----
+// The mic records on its own clock: a phone starts at an unknown moment and may run at another sample rate,
+// and any mic that is not the speakers' own device (a phone, a USB mic) has a crystal that is off from the
+// speakers' by up to a few hundred ppm. Over a whole measurement that would move R against L by a few tenths
+// of a millisecond. So every take plays a short chirp from the left speaker at the start, before each sweep
+// and at the end (see sync_chirp in audio.rs). The first and the last chirp give how fast the mic's clock runs;
+// the chirp before each sweep places that sweep, so a moment of lost audio between sweeps can't shift one
+// speaker against the other. The recording is then resampled onto the speakers' clock, so the rest of the
+// analysis can treat it like a take with offset 0 and the same sample rate.
 const SYNC = (() => {
   const SECS = 0.25, F1 = 500, F2 = 10000;
+  const MAX_JUMP_MS = 1.5;   // more lost or added audio than this between two chirps: measure again
 
   // same chirp as sync_chirp() in audio.rs
   function chirp(fs, amp = 1) {
@@ -81,15 +83,16 @@ const SYNC = (() => {
   /**
    * rec: the phone's recording (Float32Array), rate: its sample rate, L: the take's layout from measure_start.
    * Returns { rec, offset: 0, ppm, start, clear, jumpMs } with rec on the PC's clock, or throws with a
-   * message for the person when the chirps can't be found. jumpMs: the largest shift a chirp before a sweep
-   * needed against the clock model (audio the phone lost or added between sweeps).
+   * message for the person when the chirps can't be found or the recording broke off. jumpMs: the largest
+   * shift between two neighbouring chirps against the clock model (audio lost or added in between).
    */
   function align(rec, rate, L, maxPpm = 3000) {
     const syncs = L.segs.filter(s => s.kind === 'sync');
     const s0 = syncs.find(s => s.phase === 'start'), s1 = syncs.find(s => s.phase === 'end');
     if (!s0 || !s1) throw new Error('기준음이 없는 측정이에요.');
     const fs = L.out_rate, D = s1.start - s0.start, nominal = rate / fs, m = chirp(rate);
-    const quiet = '휴대폰이 기준음을 잘 듣지 못했어요. 소리를 조금 키우거나 휴대폰을 스피커 쪽으로 옮긴 뒤 다시 측정해 주세요.';
+    // the mic stays at the listening seat (never tell people to move it closer); only the level may change
+    const quiet = '마이크가 기준음을 잘 듣지 못했어요. 출력 레벨을 조금 올린 뒤 다시 측정해 주세요.';
     // the first chirp: within the first seconds of the recording
     const a = locate(rec, 0, Math.min(rec.length, (s0.start / fs + 10) * rate), m, true);
     if (!a || a.clear < 8) throw new Error(quiet);
@@ -97,20 +100,39 @@ const SYNC = (() => {
     const expect = a.pos + D * nominal, slack = rate;
     const b = locate(rec, expect - slack, expect + slack + m.length, m);
     if (!b || b.clear < 8) throw new Error(quiet);
-    const ratio = (b.pos - a.pos) / D;            // phone samples per PC sample
-    const ppm = (ratio / nominal - 1) * 1e6;
-    if (!(Math.abs(ppm) < maxPpm)) throw new Error('휴대폰 녹음의 시간이 맞지 않아요. 다시 측정해 주세요.');
-    // every chirp starts its own stretch of the program: the stretch is placed from where that chirp was heard
-    let jump = 0;
-    const marks = syncs.map(s => {
-      const guess = a.pos + (s.start - s0.start) * ratio;
-      if (s === s0) return { s, pos: a.pos };
-      if (s === s1) { jump = Math.max(jump, Math.abs(b.pos - guess)); return { s, pos: b.pos }; }
+    const ratio0 = (b.pos - a.pos) / D;
+    if (!(Math.abs((ratio0 / nominal - 1) * 1e6) < maxPpm)) throw new Error('녹음의 시간이 맞지 않아요. 다시 측정해 주세요.');
+    // find every chirp, each placed from the one before it
+    const found = [];
+    syncs.forEach(s => {
+      if (s === s0) return found.push({ s, pos: a.pos });
+      if (s === s1) return found.push({ s, pos: b.pos });
+      const guess = a.pos + (s.start - s0.start) * ratio0;
       const c = locate(rec, guess - 0.3 * rate, guess + 0.3 * rate + m.length, m);
-      if (!c || c.clear < 8) return { s, pos: guess };
-      jump = Math.max(jump, Math.abs(c.pos - guess));
-      return { s, pos: c.pos };
+      found.push({ s, pos: c && c.clear >= 8 ? c.pos : null, guess });
     });
+    const have = found.filter(k => k.pos != null);
+    // how fast the mic's clock runs: the middle value of the rates between neighbouring chirps. A moment of
+    // lost audio spoils only the pair it falls in, so the two ends of the whole take are not trusted alone.
+    const rates = [];
+    for (let i = 0; i + 1 < have.length; i++) {
+      const d = have[i + 1].s.start - have[i].s.start;
+      if (d > 0.5 * fs) rates.push((have[i + 1].pos - have[i].pos) / d);
+    }
+    rates.sort((x, y) => x - y);
+    const ratio = rates.length ? rates[rates.length >> 1] : ratio0;
+    const ppm = (ratio / nominal - 1) * 1e6;
+    if (!(Math.abs(ppm) < maxPpm)) throw new Error('녹음의 시간이 맞지 않아요. 다시 측정해 주세요.');
+    // audio the mic lost or added between two chirps shifts the later one against the clock model; a sweep
+    // that lies in such a stretch can't be trusted
+    let jump = 0;
+    for (let i = 0; i + 1 < have.length; i++) {
+      const d = have[i + 1].s.start - have[i].s.start;
+      jump = Math.max(jump, Math.abs(have[i + 1].pos - have[i].pos - d * ratio));
+    }
+    const jumpMs = jump / rate * 1000;
+    if (jumpMs > MAX_JUMP_MS) throw new Error('녹음이 중간에 끊겼어요. 소리가 끊기지 않는 곳에서 다시 측정해 주세요.');
+    const marks = found.map(k => k.pos != null ? k : { s: k.s, pos: k.guess });
     const n = L.total + Math.round(0.6 * fs), out = new Float32Array(n), fc = Math.min(1, 1 / ratio) * 0.98;
     marks.forEach((k, i) => {
       const from = i === 0 ? 0 : k.s.start, to = i + 1 < marks.length ? marks[i + 1].s.start : n;
@@ -119,7 +141,7 @@ const SYNC = (() => {
         out[t] = p < -HALF || p > rec.length + HALF ? 0 : interp(rec, p, fc);
       }
     });
-    return { rec: out, offset: 0, ppm, start: a.pos / rate, clear: Math.min(a.clear, b.clear), jumpMs: jump / rate * 1000 };
+    return { rec: out, offset: 0, ppm, start: a.pos / rate, clear: Math.min(a.clear, b.clear), jumpMs };
   }
 
   return { chirp, locate, interp, align, SECS };

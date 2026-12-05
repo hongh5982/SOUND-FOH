@@ -32,20 +32,37 @@ const DSP = (() => {
     }
     return x;
   }
-  // impulse response = recording ÷ sweep in the frequency domain (regularised outside the sweep band)
-  function deconvolve(rec, sw, fs, f1 = 20, f2 = 20000) {
-    const N = pow2(rec.length + sw.length);
-    const yr = new Float64Array(N), yi = new Float64Array(N), xr = new Float64Array(N), xi = new Float64Array(N);
-    yr.set(rec); xr.set(sw); fft(yr, yi); fft(xr, xi);
+  // impulse response = recording ÷ sweep in the frequency domain (regularised outside the sweep band).
+  // The FFT is as long as the recording (the sweep's own length is not added: the part of the response that
+  // would wrap around is the far end of the room's tail and the sweep's distortion products, both outside
+  // what is read). The sweep's spectrum is the same for every speaker, so it is kept between calls.
+  let swCache = null;
+  function sweepSpectrum(sw, N, fs, f1, f2) {
+    const c = swCache;
+    if (c && c.sw === sw && c.N === N && c.fs === fs && c.f1 === f1 && c.f2 === f2) return c;
+    const xr = new Float64Array(N), xi = new Float64Array(N);
+    xr.set(sw); fft(xr, xi);
     let mx = 0; for (let k = 0; k < N; k++) mx = Math.max(mx, xr[k] * xr[k] + xi[k] * xi[k]);
+    // conj(X) / (|X|^2 + regularisation), ready to multiply with the recording's spectrum
+    const ir = new Float64Array(N), ii = new Float64Array(N);
     for (let k = 0; k < N; k++) {
       const f = Math.min(k, N - k) * fs / N, inBand = f >= f1 && f <= f2;
       const d = xr[k] * xr[k] + xi[k] * xi[k] + mx * (inBand ? 1e-8 : 1e-2);
-      const r = (yr[k] * xr[k] + yi[k] * xi[k]) / d, i = (yi[k] * xr[k] - yr[k] * xi[k]) / d;
+      ir[k] = xr[k] / d; ii[k] = -xi[k] / d;
+    }
+    return (swCache = { sw, N, fs, f1, f2, ir, ii });
+  }
+  function deconvolve(rec, sw, fs, f1 = 20, f2 = 20000) {
+    const N = pow2(Math.max(rec.length, 2 * sw.length));
+    const inv = sweepSpectrum(sw, N, fs, f1, f2);
+    const yr = new Float64Array(N), yi = new Float64Array(N);
+    yr.set(rec.length > N ? rec.subarray(0, N) : rec); fft(yr, yi);
+    for (let k = 0; k < N; k++) {
+      const r = yr[k] * inv.ir[k] - yi[k] * inv.ii[k], i = yr[k] * inv.ii[k] + yi[k] * inv.ir[k];
       yr[k] = r; yi[k] = i;
     }
     fft(yr, yi, true);
-    return yr; // length N; causal part at the start
+    return yr; // length N; causal part at the start, distortion products wrap to the end
   }
   function peakIndex(ir, limit) { let m = 0, p = 0; for (let i = 0; i < limit; i++) { const a = Math.abs(ir[i]); if (a > m) { m = a; p = i; } } return p; }
   // windowed IR -> magnitude in dB at given frequencies, optional 1/n-octave smoothing
