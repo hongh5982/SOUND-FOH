@@ -870,9 +870,11 @@ const levelBox = (id, label) => `<div class="now"><div class="lvl"><i id="${id}"
 // the QR code for the phone page (bridge.js draws the real one)
 function qrSVG() { return ''; }
 
-// too little signal: low peak, or the sweep barely rises above the room noise
-// a phone's mic always comes in quiet, so for a phone only the rise above the room noise counts
-const isQuiet = (k) => (S.type !== 'phone' && RUN.res[k].peak < -40) || (RUN.res[k].snr != null && RUN.res[k].snr < 20);
+// too little signal: the sweep barely rises above the room noise. How loud the mic comes in doesn't matter
+// by itself (a -42 dBFS sweep in a quiet room measures as well as a loud one); 12 dB above the noise
+// keeps the error under 0.2 dB (verify/mic-level/level.js). The peak is used only when no noise was heard.
+const QUIET_SNR = 12;
+const isQuiet = (k) => RUN.res[k].snr != null ? RUN.res[k].snr < QUIET_SNR : S.type !== 'phone' && RUN.res[k].peak < -60;
 function evaluate() {
   const r = RUN.res;
   if (!SWEEPS.every(k => r[k].state === 'done') || r.noise.db === null) return { items: [], problems: [], ready: false };
