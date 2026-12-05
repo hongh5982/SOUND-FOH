@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>측정할 때 마이크 소리를 들어야 해요.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>휴대폰을 마이크로 쓸 때 필요해요.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>모든 소리에 보정을 걸 때 필요해요.</string>
+</dict>
+</plist>
