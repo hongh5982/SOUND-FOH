@@ -3347,6 +3347,7 @@ dependencies = [
  "tauri-build",
  "time",
  "tiny_http",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "winreg",
 ]

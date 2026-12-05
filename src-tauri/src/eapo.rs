@@ -55,9 +55,83 @@ pub fn device_name(id: &str) -> &str {
 /// Two speaker names mean the same device. Windows writes "Out 1-2 (MOTU M Series)" in one place and
 /// "Out 1-2(MOTU M Series)" in another, so spaces and letter case are ignored.
 pub fn same_name(a: &str, b: &str) -> bool {
-    let key = |s: &str| s.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect::<String>();
-    let (a, b) = (key(a), key(b));
+    let (a, b) = (name_key(a), name_key(b));
     !a.is_empty() && a == b
+}
+fn name_key(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect()
+}
+
+/// The name without the number Windows puts in front of a second device of the same model:
+/// "Line (2- Steinberg UR22mkII )" -> "Line (Steinberg UR22mkII )". The device list shows the number,
+/// the registry's own name for the endpoint does not.
+pub fn without_number(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    loop {
+        let digits = rest.trim_start().chars().take_while(|c| c.is_ascii_digit()).count();
+        let lead = rest.len() - rest.trim_start().len();
+        if digits > 0 && rest[lead + digits..].starts_with("- ") {
+            rest = &rest[lead + digits + 2..];
+        }
+        match rest.find('(') {
+            Some(i) => {
+                out.push_str(&rest[..=i]);
+                rest = &rest[i + 1..];
+            }
+            None => {
+                out.push_str(rest);
+                return out;
+            }
+        }
+    }
+}
+
+/// One Windows speaker endpoint as the registry describes it.
+#[derive(Clone, Debug, Default)]
+pub struct Endpoint {
+    pub guid: String,
+    /// DEVPKEY_Device_FriendlyName, often empty in the registry
+    pub friendly: String,
+    /// the connection name, e.g. "Line" or "라인" or "Speakers"
+    pub conn: String,
+    /// the device name, e.g. "Steinberg UR22mkII "
+    pub devn: String,
+    /// plugged in and working now
+    pub active: bool,
+}
+
+/// Picks the endpoint for a speaker name from the device list. First the names that match as they are,
+/// then the names that match once Windows' "2- " numbering is left out. Among matches a plugged-in
+/// endpoint wins. When two plugged-in endpoints match, they can't be told apart by name, so none is
+/// picked rather than correcting the wrong speaker.
+pub fn pick_endpoint(all: &[Endpoint], name: &str) -> Option<String> {
+    let names = |e: &Endpoint| [e.friendly.clone(), format!("{} ({})", e.conn, e.devn), e.conn.clone()];
+    let pick = |same: &dyn Fn(&str) -> bool| -> Option<String> {
+        let hits: Vec<&Endpoint> = all.iter().filter(|e| names(e).iter().any(|n| same(n))).collect();
+        let active: Vec<&Endpoint> = hits.iter().copied().filter(|e| e.active).collect();
+        match active.len() {
+            1 => Some(active[0].guid.clone()),
+            0 => hits.first().map(|e| e.guid.clone()),
+            _ => None,
+        }
+    };
+    if let Some(g) = pick(&|n| same_name(n, name)) {
+        return Some(g);
+    }
+    let want = without_number(name);
+    pick(&|n| same_name(&without_number(n), &want))
+}
+
+/// The endpoint Windows' own device list gives for a speaker name: `live` is every plugged-in speaker
+/// as (friendly name, endpoint GUID). The friendly name is the exact name the device list shows, so this
+/// tells two identical speakers apart, which the registry names can't. Only a GUID the registry also
+/// has is returned, spelled as the registry spells it; None when the name isn't there exactly once.
+pub fn pick_live(live: &[(String, String)], name: &str, all: &[Endpoint]) -> Option<String> {
+    let exact: Vec<&String> = live.iter().filter(|(n, _)| n == name).map(|(_, g)| g).collect();
+    let hits = if exact.is_empty() { live.iter().filter(|(n, _)| same_name(n, name)).map(|(_, g)| g).collect() } else { exact };
+    let [guid] = hits.as_slice() else { return None };
+    all.iter().find(|e| e.guid.eq_ignore_ascii_case(guid)).map(|e| e.guid.clone())
 }
 
 /// Adds the Include line to an Equalizer APO config.txt, keeping everything else.
@@ -166,26 +240,63 @@ mod win {
     }
 
     /// Finds the render endpoint for a speaker name as the device list shows it (Windows' friendly name,
-    /// the same property cpal reads). Names are compared ignoring case and all spaces.
+    /// the same property cpal reads). See pick_endpoint for how names are compared.
     pub fn find_endpoint(name: &str) -> Option<String> {
-        let render = read(RENDER)?;
-        let mut best: Option<(String, bool)> = None;
+        let all = endpoints();
+        pick_live(&live::active_render_endpoints(), name, &all).or_else(|| pick_endpoint(&all, name))
+    }
+
+    mod live {
+        use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+        use windows::Win32::Media::Audio::{eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
+
+        /// Every plugged-in speaker as Windows' own device list gives it: (friendly name, endpoint GUID).
+        /// The friendly name is the one cpal shows; the GUID is the endpoint's registry key.
+        /// Empty when the list can't be read; the registry names are used then.
+        pub fn active_render_endpoints() -> Vec<(String, String)> {
+            unsafe {
+                let init = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let out = list().unwrap_or_default();
+                if init.is_ok() {
+                    CoUninitialize();
+                }
+                out
+            }
+        }
+        unsafe fn list() -> windows::core::Result<Vec<(String, String)>> {
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let all = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            let mut out = Vec::new();
+            for i in 0..all.GetCount()? {
+                let Ok(dev) = all.Item(i) else { continue };
+                let Ok(pid) = dev.GetId() else { continue };
+                let id = pid.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(pid.0 as *const _));
+                let name = dev.OpenPropertyStore(STGM_READ).and_then(|s| s.GetValue(&PKEY_Device_FriendlyName)).map(|v| v.to_string()).unwrap_or_default();
+                // "{0.0.0.00000000}.{guid}" -> "{guid}"
+                if let Some((_, guid)) = id.rsplit_once('.') {
+                    out.push((name, guid.to_string()));
+                }
+            }
+            Ok(out)
+        }
+    }
+    fn endpoints() -> Vec<Endpoint> {
+        let Some(render) = read(RENDER) else { return Vec::new() };
+        let mut out = Vec::new();
         for guid in render.enum_keys().flatten() {
             let Ok(dev) = render.open_subkey_with_flags(&guid, KEY_READ | KEY_WOW64_64KEY) else { continue };
             let Ok(props) = dev.open_subkey_with_flags("Properties", KEY_READ | KEY_WOW64_64KEY) else { continue };
-            let conn: String = props.get_value(P_CONNECTION).unwrap_or_default();
-            let devn: String = props.get_value(P_DEVICE).unwrap_or_default();
-            let friendly: String = props.get_value(P_FRIENDLY).unwrap_or_default();
-            let names = [friendly, format!("{conn} ({devn})"), conn];
-            if !names.iter().any(|n| same_name(n, name)) {
-                continue;
-            }
-            let active = dev.get_value::<u32, _>("DeviceState").map(|s| s & 0xF == 1).unwrap_or(false);
-            if best.as_ref().map_or(true, |(_, a)| !a && active) {
-                best = Some((guid, active));
-            }
+            out.push(Endpoint {
+                friendly: props.get_value(P_FRIENDLY).unwrap_or_default(),
+                conn: props.get_value(P_CONNECTION).unwrap_or_default(),
+                devn: props.get_value(P_DEVICE).unwrap_or_default(),
+                active: dev.get_value::<u32, _>("DeviceState").map(|s| s & 0xF == 1).unwrap_or(false),
+                guid,
+            });
         }
-        best.map(|(g, _)| g)
+        out
     }
 
     /// "Allow applications to take exclusive control" for the output. True means an app can take the
@@ -209,17 +320,10 @@ mod win {
     /// Every render endpoint's names (friendly name, connection + device, GUID), used only in the
     /// "not found" message so the mismatch can be seen.
     fn render_names() -> Vec<String> {
-        let Some(render) = read(RENDER) else { return Vec::new() };
-        let mut out = Vec::new();
-        for guid in render.enum_keys().flatten() {
-            let Ok(dev) = render.open_subkey_with_flags(&guid, KEY_READ | KEY_WOW64_64KEY) else { continue };
-            let Ok(props) = dev.open_subkey_with_flags("Properties", KEY_READ | KEY_WOW64_64KEY) else { continue };
-            let conn: String = props.get_value(P_CONNECTION).unwrap_or_default();
-            let devn: String = props.get_value(P_DEVICE).unwrap_or_default();
-            let friendly: String = props.get_value(P_FRIENDLY).unwrap_or_default();
-            out.push(format!("[{friendly}] [{conn} ({devn})] {guid}"));
-        }
-        out
+        endpoints()
+            .into_iter()
+            .map(|e| format!("[{}] [{} ({})]{} {}", e.friendly, e.conn, e.devn, if e.active { " 연결됨" } else { "" }, e.guid))
+            .collect()
     }
 
     pub fn status(device: &str) -> Status {
@@ -706,5 +810,169 @@ mod tests {
         assert!(!same_name("내부 AUX 잭 (MOTU M Series)", "Out 1-2 (MOTU M Series)"));
         assert!(!same_name("USB Out 1/2 (BEHRINGER FLOW 8 (Recording))", "Out 1-2 (MOTU M Series)"));
         assert!(!same_name("", ""));
+    }
+
+    fn ep(guid: &str, conn: &str, devn: &str, active: bool) -> Endpoint {
+        Endpoint { guid: guid.into(), conn: conn.into(), devn: devn.into(), active, ..Default::default() }
+    }
+    /// The friend's PC from the error report (2026-12-05): the registry names have no "2- ",
+    /// the device list does, and the UR22 has both a "라인" and a "Line" endpoint.
+    fn friends_pc(ur22_line_active: bool, ur22_rain_active: bool) -> Vec<Endpoint> {
+        vec![
+            ep("{03096292}", "NVIDIA Output", "NVIDIA High Definition Audio", false),
+            ep("{0caddd87}", "Voicemeeter In 4", "VB-Audio Voicemeeter VAIO", true),
+            ep("{1ff62b0e}", "Digital Audio (HDMI)", "High Definition Audio Device", false),
+            ep("{42572ba5}", "스피커", "High Definition Audio Device", false),
+            ep("{4ae6b6d5}", "Voicemeeter Input", "VB-Audio Voicemeeter VAIO", true),
+            ep("{607aa6f8}", "라인", "Steinberg UR22mkII ", ur22_rain_active),
+            ep("{7f20f8ae}", "2250", "NVIDIA High Definition Audio", true),
+            ep("{9d2d069f}", "2250", "NVIDIA High Definition Audio", false),
+            ep("{a8674dc6}", "스피커", "Realtek High Definition Audio", true),
+            ep("{c331c4f0}", "Line", "Steinberg UR22mkII ", ur22_line_active),
+            ep("{f5075c91}", "30G1P", "NVIDIA High Definition Audio", true),
+            ep("{f93bf765}", "Headphones", "High Definition Audio Device", false),
+        ]
+    }
+    #[test]
+    fn number_in_front_of_device_is_left_out() {
+        assert_eq!(without_number("Line(2- Steinberg UR22mkII )"), "Line(Steinberg UR22mkII )");
+        assert_eq!(without_number("Speakers (12- USB Audio Device)"), "Speakers (USB Audio Device)");
+        assert_eq!(without_number("2- Speakers"), "Speakers");
+        assert_eq!(without_number("USB Out 1/2 (2- BEHRINGER FLOW 8 (Recording))"), "USB Out 1/2 (BEHRINGER FLOW 8 (Recording))");
+        // numbers that are part of the name stay
+        assert_eq!(without_number("Out 1-2 (MOTU M Series)"), "Out 1-2 (MOTU M Series)");
+        assert_eq!(without_number("Out 3-4 (2- MOTU M Series)"), "Out 3-4 (MOTU M Series)");
+        assert_eq!(without_number("Speakers (2-channel USB)"), "Speakers (2-channel USB)");
+        assert_eq!(without_number("2250 (NVIDIA High Definition Audio)"), "2250 (NVIDIA High Definition Audio)");
+    }
+    #[test]
+    fn friends_ur22_is_found() {
+        let pc = friends_pc(true, false);
+        // the name in the error report, and the ways Windows may space it
+        for name in ["Line(2- Steinberg UR22mkII )", "Line (2- Steinberg UR22mkII )", "Line (Steinberg UR22mkII )", "line (2- steinberg ur22mkii)"] {
+            assert_eq!(pick_endpoint(&pc, name).as_deref(), Some("{c331c4f0}"), "{name}");
+        }
+        // the Korean endpoint is a different one, found by its own name
+        let pc = friends_pc(false, true);
+        assert_eq!(pick_endpoint(&pc, "라인(2- Steinberg UR22mkII )").as_deref(), Some("{607aa6f8}"));
+        assert_eq!(pick_endpoint(&pc, "라인 (Steinberg UR22mkII )").as_deref(), Some("{607aa6f8}"));
+        // the English name is never sent to the Korean endpoint
+        assert_eq!(pick_endpoint(&pc, "Line(2- Steinberg UR22mkII )").as_deref(), Some("{c331c4f0}"));
+    }
+    #[test]
+    fn other_speakers_still_found() {
+        let pc = friends_pc(true, false);
+        assert_eq!(pick_endpoint(&pc, "스피커 (Realtek High Definition Audio)").as_deref(), Some("{a8674dc6}"));
+        assert_eq!(pick_endpoint(&pc, "스피커 (2- Realtek High Definition Audio)").as_deref(), Some("{a8674dc6}"));
+        assert_eq!(pick_endpoint(&pc, "스피커 (High Definition Audio Device)").as_deref(), Some("{42572ba5}"));
+        assert_eq!(pick_endpoint(&pc, "Voicemeeter Input (VB-Audio Voicemeeter VAIO)").as_deref(), Some("{4ae6b6d5}"));
+        assert_eq!(pick_endpoint(&pc, "Voicemeeter In 4 (VB-Audio Voicemeeter VAIO)").as_deref(), Some("{0caddd87}"));
+        assert_eq!(pick_endpoint(&pc, "30G1P (NVIDIA High Definition Audio)").as_deref(), Some("{f5075c91}"));
+        // an old, unplugged copy of the same monitor loses to the plugged-in one
+        assert_eq!(pick_endpoint(&pc, "2250 (NVIDIA High Definition Audio)").as_deref(), Some("{7f20f8ae}"));
+        // no near-miss: a speaker that isn't there is not found
+        assert_eq!(pick_endpoint(&pc, "Speakers (Steinberg UR22mkII )"), None);
+        assert_eq!(pick_endpoint(&pc, "Line (Steinberg UR44)"), None);
+        assert_eq!(pick_endpoint(&pc, ""), None);
+    }
+    #[test]
+    fn exact_name_wins_over_numbered_one() {
+        let pc = vec![
+            ep("{a}", "Speakers", "USB Audio Device", true),
+            ep("{b}", "Speakers", "2- USB Audio Device", true),
+        ];
+        assert_eq!(pick_endpoint(&pc, "Speakers (USB Audio Device)").as_deref(), Some("{a}"));
+        assert_eq!(pick_endpoint(&pc, "Speakers (2- USB Audio Device)").as_deref(), Some("{b}"));
+    }
+    #[test]
+    fn unplugged_copies_and_friendly_names() {
+        // the USB port changed: the old endpoint stays in the registry, unplugged
+        let pc = vec![ep("{old}", "Line", "Steinberg UR22mkII ", false), ep("{new}", "Line", "Steinberg UR22mkII ", true)];
+        assert_eq!(pick_endpoint(&pc, "Line (2- Steinberg UR22mkII )").as_deref(), Some("{new}"));
+        let pc = vec![ep("{new}", "Line", "Steinberg UR22mkII ", true), ep("{old}", "Line", "Steinberg UR22mkII ", false)];
+        assert_eq!(pick_endpoint(&pc, "Line (2- Steinberg UR22mkII )").as_deref(), Some("{new}"));
+        // nothing plugged in: still the endpoint, so a correction can be prepared
+        let pc = vec![ep("{old}", "Line", "Steinberg UR22mkII ", false)];
+        assert_eq!(pick_endpoint(&pc, "Line(2- Steinberg UR22mkII )").as_deref(), Some("{old}"));
+        // a friendly name kept in the registry (MOTU on the user's PC)
+        let mut m = ep("{motu}", "Out 1-2", "MOTU M Series", true);
+        m.friendly = "Out 1-2 (MOTU M Series)".into();
+        let pc = vec![m, ep("{aux}", "내부 AUX 잭", "MOTU M Series", true)];
+        assert_eq!(pick_endpoint(&pc, "Out 1-2(MOTU M Series)").as_deref(), Some("{motu}"));
+        assert_eq!(pick_endpoint(&pc, "Out 1-2 (2- MOTU M Series)").as_deref(), Some("{motu}"));
+        // a speaker the user renamed in Windows' sound settings
+        let pc = vec![ep("{r}", "Studio monitors", "Steinberg UR22mkII ", true)];
+        assert_eq!(pick_endpoint(&pc, "Studio monitors (2- Steinberg UR22mkII )").as_deref(), Some("{r}"));
+    }
+    #[test]
+    fn two_same_speakers_plugged_in_are_not_guessed() {
+        // two identical interfaces plugged in: the registry names are the same, so neither is picked
+        let pc = vec![ep("{1}", "Line", "Steinberg UR22mkII ", true), ep("{2}", "Line", "Steinberg UR22mkII ", true)];
+        assert_eq!(pick_endpoint(&pc, "Line (2- Steinberg UR22mkII )"), None);
+        assert_eq!(pick_endpoint(&pc, "Line (Steinberg UR22mkII )"), None);
+    }
+    struct R(u64);
+    impl R { fn n(&mut self, k: usize) -> usize { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; (self.0 % k as u64) as usize } }
+    /// Random PCs: every plugged-in speaker, named as the device list names it, must lead to its own
+        /// endpoint, or to none when two identical ones are plugged in. Never to another speaker.
+        #[test]
+        fn random_pcs() {
+        let labels = ["Speakers", "스피커", "Line", "라인", "Headphones", "헤드폰", "Out 1-2", "Out 3-4", "Digital Audio (HDMI)", "Main Out", "2250", "Monitor 1"];
+        let models = ["Steinberg UR22mkII ", "Realtek High Definition Audio", "MOTU M Series", "Focusrite USB Audio", "USB Audio Device", "NVIDIA High Definition Audio", "BEHRINGER FLOW 8 (Recording)", "High Definition Audio Device", "2-channel USB", "Audient iD4"];
+        let mut r = R(0x9E3779B97F4A7C15);
+        let (mut ok, mut amb_none, mut wrong, mut missed, mut cases) = (0, 0, 0, 0, 0);
+        for _ in 0..3_000 {
+            let n = 2 + r.n(14);
+            let mut pc: Vec<Endpoint> = Vec::new();
+            let mut shown: Vec<String> = Vec::new();
+            for i in 0..n {
+                let (l, m) = if i > 0 && r.n(3) == 0 { let j = r.n(i); (pc[j].conn.clone(), pc[j].devn.clone()) } else { (labels[r.n(labels.len())].to_string(), models[r.n(models.len())].to_string()) };
+                // a second copy of the same model gets Windows' number in the device list
+                let copies = pc.iter().filter(|e| e.devn == m).count();
+                let num = if copies > 0 && r.n(2) == 0 { format!("{}- ", copies + 1) } else { String::new() };
+                let sp = if r.n(2) == 0 { "" } else { " " };
+                let name = format!("{l}{sp}({num}{m})");
+                let friendly = match r.n(3) { 0 => name.clone(), _ => String::new() };
+                pc.push(Endpoint { guid: format!("{{{i}}}"), friendly, conn: l, devn: m, active: r.n(4) != 0 });
+                shown.push(name);
+            }
+            for (i, e) in pc.iter().enumerate() {
+                if !e.active { continue; }   // the device list only shows plugged-in speakers
+                cases += 1;
+                let got = pick_endpoint(&pc, &shown[i]);
+                let key = |s: &str| without_number(s).chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect::<String>();
+                let twins = pc.iter().enumerate().any(|(j, o)| j != i && o.active && key(&format!("{} ({})", o.conn, o.devn)) == key(&format!("{} ({})", e.conn, e.devn)));
+                match got {
+                    Some(g) if g == e.guid => ok += 1,
+                    Some(_) => wrong += 1,
+                    None if twins => amb_none += 1,
+                    None => missed += 1,
+                }
+            }
+        }
+        // println!("cases {cases}: found {ok}, two identical plugged in (not guessed) {amb_none}, WRONG speaker {wrong}, missed {missed}");
+        assert_eq!(wrong, 0);
+        assert_eq!(missed, 0);
+    }
+
+    #[test]
+    fn windows_list_tells_identical_speakers_apart() {
+        let reg = vec![ep("{aaa-1}", "Line", "Steinberg UR22mkII ", true), ep("{bbb-2}", "Line", "Steinberg UR22mkII ", true)];
+        let live = vec![
+            ("Line (Steinberg UR22mkII )".to_string(), "{AAA-1}".to_string()),
+            ("Line (2- Steinberg UR22mkII )".to_string(), "{bbb-2}".to_string()),
+        ];
+        assert_eq!(pick_live(&live, "Line (Steinberg UR22mkII )", &reg).as_deref(), Some("{aaa-1}"));
+        assert_eq!(pick_live(&live, "Line (2- Steinberg UR22mkII )", &reg).as_deref(), Some("{bbb-2}"));
+        assert_eq!(pick_live(&live, "Line(2- Steinberg UR22mkII )", &reg).as_deref(), Some("{bbb-2}"));
+        // not in Windows' list, or the list couldn't be read: left to the registry names
+        assert_eq!(pick_live(&live, "Speakers (Realtek(R) Audio)", &reg), None);
+        assert_eq!(pick_live(&[], "Line (Steinberg UR22mkII )", &reg), None);
+        // a GUID the registry doesn't have is never returned
+        let live = vec![("Line (Steinberg UR22mkII )".to_string(), "{zzz}".to_string())];
+        assert_eq!(pick_live(&live, "Line (Steinberg UR22mkII )", &reg), None);
+        // the same name twice in Windows' list: not guessed
+        let live = vec![("X (Y)".to_string(), "{aaa-1}".to_string()), ("X (Y)".to_string(), "{bbb-2}".to_string())];
+        assert_eq!(pick_live(&live, "X (Y)", &reg), None);
     }
 }
