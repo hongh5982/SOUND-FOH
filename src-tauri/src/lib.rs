@@ -1,5 +1,6 @@
 mod audio;
 mod eapo;
+mod mac_eq;
 mod phone;
 
 pub use eapo::helper_main;

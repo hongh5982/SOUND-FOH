@@ -541,6 +541,9 @@
 
   // ---------- Equalizer APO: switching it on for the speaker, writing the correction ----------
   const EAPO = { st: {}, applied: undefined, seen: false, asked: new Set() };
+  // macOS: Sound FOH's own correction engine does Equalizer APO's job (no admin rights, no restart)
+  const MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
+  const MAC_PERM = '시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 녹음에서 Sound FOH를 켜 주세요.';
   const realTune = () => ANA && devId[S.out] && (phoneMic() ? PH.connected : devId[S.inp] && chIndex() >= 0);
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
   const errText = (e) => String(e && e.message || e).replace(/^denied: /, '');
@@ -564,13 +567,14 @@
     if (!st.found) {
       const want = OUTPUTS.find(o => o.id === S.out)?.name || '';
       const seen = (st.names || []).join(' / ') || '없음';
-      throw new Error(`이 스피커를 Windows 오디오 장치 목록에서 찾지 못했어요. 찾는 이름: ${want}. Windows에 있는 장치: ${seen}`);
+      throw new Error(MAC ? `이 스피커를 Mac 오디오 장치 목록에서 찾지 못했어요. 찾는 이름: ${want}`
+        : `이 스피커를 Windows 오디오 장치 목록에서 찾지 못했어요. 찾는 이름: ${want}. Windows에 있는 장치: ${seen}`);
     }
     const name = OUTPUTS.find(o => o.id === S.out)?.name;
     try { st = await invoke('eapo_enable', { device: dev, mode }); }
     catch (e) { throw new Error(String(e) === 'cancelled' ? 'Windows에서 허락하지 않아서 보정을 켜지 못했어요.' : '보정을 켜지 못했어요: ' + e); }
     EAPO.st[dev] = st;
-    if (!st.enabled) throw new Error('보정을 켰지만 장치에 반영되지 않았어요. PC를 다시 시작한 뒤 해 보세요.');
+    if (!st.enabled) throw new Error(st.mac ? '보정 엔진이 켜지지 않았어요. ' + MAC_PERM : '보정을 켰지만 장치에 반영되지 않았어요. PC를 다시 시작한 뒤 해 보세요.');
     EAPO.seen = true;
     // the audio service restarted: read the devices again and keep the same speaker picked
     await loadDevices();
@@ -607,13 +611,13 @@
     e.stopPropagation(); e.preventDefault();
     b.disabled = true;
     invoke('tone_stop'); tone = null; S.tone = false;
-    note('스피커 보정을 준비하고 있어요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.');
+    note(MAC ? '스피커 보정을 준비하고 있어요. Mac이 허락을 물어보면 ‘허용’을 눌러 주세요.' : '스피커 보정을 준비하고 있어요. Windows가 허락을 물어보면 ‘예’를 눌러 주세요.');
     let fresh = false;
     try { fresh = !(await eapoStatus(dev)).enabled; await ensureEapo(dev); } catch (err) { console.warn('eapo', err); }
     EAPO.asked.add(dev); if (devId[S.out]) EAPO.asked.add(devId[S.out]);
     b.disabled = false;
     // a speaker switched on for the first time needs a PC restart before the correction is heard
-    if (fresh && EAPO.st[dev]?.enabled) { await invoke('restart_mark').catch(() => {}); return restartLock(); }
+    if (fresh && EAPO.st[dev]?.enabled && !EAPO.st[dev]?.mac) { await invoke('restart_mark').catch(() => {}); return restartLock(); }
     passNext = true; try { (document.querySelector('[data-act="next"]') || b).click(); } finally { passNext = false; }
   }, true);
 
@@ -648,6 +652,7 @@
   }
   // settings only, kept quiet: common apps (YouTube, Melon...) never use exclusive mode
   window.exclRow = function () {
+    if (MAC) return '';   // a Mac has no exclusive mode switch for apps
     const v = exclState();
     const val = XS.busy ? '끄는 중… Windows가 물어보면 ‘예’' : v === true ? '허용됨' : v === false ? '꺼짐' : '확인할 수 없음';
     const row = `<div class="srow"><span class="t">독점 모드</span><span class="v">${val}</span>${v === true && !XS.busy ? '<button class="tool" data-act="excloff">끄기</button>' : ''}</div>`;
@@ -792,6 +797,15 @@
     // The correction didn't change the sound: the driver needs Equalizer APO attached another way.
     // Try the other ways; then a PC restart; after that, say the device can't be used.
     const reattach = async () => {
+      if (MAC) {
+        // one engine, no other way to attach it: say what to check
+        const st = await eapoStatus(devId[S.out]);
+        try { await writeCorrection(TUNE.before || ''); } catch (_) { /* the message matters more */ }
+        TUNE.applied = false; stopLoop();
+        throw new Error(st.enabled && !st.active
+          ? 'Mac의 소리 출력이 이 스피커가 아니라서 보정이 걸리지 않았어요. 메뉴 막대의 소리 아이콘에서 이 스피커를 고른 뒤 다시 해 주세요.'
+          : '보정이 소리에 반영되지 않았어요. ' + MAC_PERM);
+      }
       const st0 = EAPO.st[devId[S.out]] || {}, memo = 'sfoh-noapo-' + (st0.guid || devId[S.out]);
       const tried = [st0.mode];
       for (const m of EAPO_MODES) {
@@ -1006,6 +1020,8 @@
     const st = EAPO.st[dev];
     if (!st && eqAsk !== dev) { eqAsk = dev; eapoStatus(dev).then(() => { if (key() === 'settings') render(); }); }
     if (!st) return '<span class="stat">확인 중…</span>';
+    if (st.mac && st.enabled && !st.active) return st.error ? '<span class="stat warn"><i></i>보정 엔진이 소리를 받지 못해요 · 허락을 확인해 주세요</span>'
+      : '<span class="stat warn"><i></i>대기 중 · Mac의 소리 출력이 이 스피커일 때 적용돼요</span>';
     return st.enabled ? '<span class="stat ok"><i></i>시스템에 적용 중</span>' : '<span class="stat warn"><i></i>꺼져 있어요 · 다시 측정하면 켜져요</span>';
   };
   // "모든 프로필과 설정 지우기" also takes the correction and the music EQ off the speaker
