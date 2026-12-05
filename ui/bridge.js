@@ -1,5 +1,5 @@
-// Connects the mockup screens to the real audio engine when running inside the Sound FOH app.
-// In a normal browser (no window.__TAURI__) nothing here runs, and the mockup keeps its sample data.
+// Connects the screens (app.html) to the audio engine, Equalizer APO and the app's files.
+// Runs only inside the Sound FOH app (window.__TAURI__); the screens alone do not measure anything.
 (() => {
   const T = window.__TAURI__;
   if (!T || !T.core) return;
@@ -292,7 +292,6 @@
     } catch (e) { fail('측정을 시작할 수 없어요: ' + e); }
   }
 
-  const baseStartRun = startRun;
   // a full run: room noise, L, R (one pass each; the movement check is done by the tuning's check measurement).
   // quick: the extra L+R take when the analysis suspects swapped speaker wires (no countdown)
   startRun = function (list, retry, quick) {
@@ -306,7 +305,6 @@
     startTake(list, quick);
   };
   // "이어서 측정" starts a new take from the step that was stopped (room noise is checked again)
-  const baseBeginPhase = beginPhase;
   beginPhase = function () {
     // a stopped take is never analysed, so every sweep without a result is measured again
     const rest = SWEEPS.filter(k => RUN.queue.includes(k) && !RUN.res[k].fr);
@@ -322,7 +320,6 @@
     }).catch(e => { TAKE.err = String(e); }).finally(() => { TAKE.busy = false; });
   }
 
-  const baseRunTick = runTick;
   runTick = function () {
     if (!active() || !TAKE.on || !TAKE.layout || TAKE.finishing) return;
     poll();
@@ -712,19 +709,6 @@
     p.textContent = msg;
   }
 
-  // ---------- developer mode: the saved measurement stands in for a live take ----------
-  let DEV_USED = false;
-  window.devSkip = () => {
-    const m = window.DEV && DEV.meas; if (!m || !DEV.on()) return false;
-    stopLoop(); resetRun();
-    ANA = JSON.parse(JSON.stringify(m));
-    ISSUES.length = 0; ANA.issues.forEach(it => ISSUES.push(it));
-    S.openIssue = null; S.dIssue = null; anaText();
-    DEV_USED = true;
-    return true;
-  };
-  window.devOff = () => { DEV_USED = false; };
-
   // ---------- check measurements during tuning ----------
   const CHECK = { on: false };
   const tuneAlive = () => key() === 'tune' && TUNE.sub === 'run';
@@ -764,17 +748,17 @@
   }
 
   // ---------- auto tuning: calculate, apply, check; up to three rounds ----------
-  const baseStartTune = startTune, baseTuneTick = tuneTick, baseTuneTarget = tuneTarget;
-  tuneTarget = function () { return TUNE.real ? ['L', 'R'] : baseTuneTarget(); };
   tuneTick = function () {
-    if (!TUNE.real) return baseTuneTick();
     if (TUNE.sub !== 'run') return stopLoop();
     if (TPH[TUNE.ph][0] !== 'verify') TUNE.prog = Math.min(0.95, (performance.now() - TUNE.t0) / TPH[TUNE.ph][2]);
     const bar = $('#tpg'); if (bar) bar.style.width = (TUNE.prog * 100) + '%';
   };
   startTune = function (retry) {
-    if (!realTune()) return baseStartTune(retry);
     stopLoop(); resetTune();
+    if (!realTune()) {
+      Object.assign(TUNE, { sub: 'fail', err: '스피커나 마이크를 찾지 못했어요. 장치 연결을 확인하고 다시 측정해 주세요.', reverted: true, retried: !!retry });
+      return render();
+    }
     const id = (TUNE.id || 0) + 1;
     Object.assign(TUNE, { id, real: true, retried: !!retry, base: ANA, plan: null, pred: null, after: null, err: '', applied: false, before: EAPO.applied });
     TUNE.t0 = performance.now(); render(); loop(tuneTick);
@@ -795,18 +779,6 @@
     const MOVED = '측정하는 동안 마이크나 몸이 움직였어요. 마이크를 고정하고 처음부터 다시 측정해 주세요.';
     const check = async () => {
       phase(2);
-      if (DEV_USED) {
-        // developer mode: no new take. The check is the saved measurement with this correction added on.
-        await wait(900);
-        if (!live()) return null;
-        const fr = {};
-        ['L', 'R'].forEach(c => {
-          if (!base.fr[c]) return;
-          if (plan.ch[c]) { const s = TUNER.sumDb(plan.ch[c].filters, base.freqs); fr[c] = base.fr[c].map((v, i) => v + s[i] + plan.ch[c].gain); }
-          else fr[c] = base.fr[c].slice();
-        });
-        return { freqs: base.freqs, fr, ph: base.ph, irv: base.irv, irMs: base.irMs, decay: base.decay, arrival: base.arrival, issues: base.issues, ref: base.ref };
-      }
       const t = await recordCheck(id);
       if (!t || !live()) return null;
       const takes = {};
@@ -872,7 +844,7 @@
           if (ok === false) { last = await reattach(); if (!last) return; }
           else if (ok) store('sfoh-noapo-' + (EAPO.st[devId[S.out]]?.guid || devId[S.out]), null);
         }
-        if (!DEV_USED && moved(last)) { TUNE.shake = true; throw new Error(MOVED); }
+        if (moved(last)) { TUNE.shake = true; throw new Error(MOVED); }
         TUNE.after = last;
         TUNE.done = TUNER.fixed(issues, last);
         console.log('tune round', round, TUNER.text(plan), last);
@@ -1022,6 +994,21 @@
     else if (S.ch && !inp.ch.includes(S.ch)) S.ch = inp.ch[0];
     setupSaved = setupJson();
   }
+  // settings: is Equalizer APO switched on for the chosen speaker? (read once per visit of the screen)
+  let eqAsk = null;
+  window.eqStatus = () => {
+    const dev = devId[S.out];
+    if (!dev) return '<span class="stat warn"><i></i>출력 장치를 골라 주세요</span>';
+    const st = EAPO.st[dev];
+    if (!st && eqAsk !== dev) { eqAsk = dev; eapoStatus(dev).then(() => { if (key() === 'settings') render(); }); }
+    if (!st) return '<span class="stat">확인 중…</span>';
+    return st.enabled ? '<span class="stat ok"><i></i>시스템에 적용 중</span>' : '<span class="stat warn"><i></i>꺼져 있어요 · 다시 측정하면 켜져요</span>';
+  };
+  // "모든 프로필과 설정 지우기" also takes the correction and the music EQ off the speaker
+  window.addEventListener('click', (e) => {
+    if (!(e.target.closest && e.target.closest('[data-act="resetok"]'))) return;
+    invoke('eapo_write', { text: '' }).then(() => { EAPO.applied = ''; }).catch(() => {});
+  }, true);
   // measuring again starts at the mic type (app.html); a phone that is no longer linked shows its QR again
   window.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('[data-act="newprof"]');
@@ -1051,14 +1038,6 @@
     // the exclusive-mode switch may have been changed in Windows' Sound window meanwhile
     if (key() === 'settings' && devId[S.out] && !XS.busy) exclCheck(devId[S.out]).then(() => { if (EXCL[devId[S.out]] === false && XS.err) { XS.err = ''; render(); } });
   });
-
-  // in the app, the sample-data bar is only for screens that are not real yet
-  const baseMock = renderMock;
-  renderMock = function () {
-    baseMock();
-    const m = document.getElementById('mock');
-    if (m) m.lastElementChild.remove();
-  };
 
   // ---------- start: straight to the main menu once a profile exists ----------
   async function boot() {

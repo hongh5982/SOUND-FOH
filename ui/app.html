@@ -117,20 +117,11 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .room.expanded .stage-wrap, .room.expanded .cap { width: min(1200px, 100%, calc((100vh - 90px) * 4 / 3)); }
 .stage-wrap { position: relative; }
 
-/* Page foot: mock switches + credits */
-.pagefoot { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: #000; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: space-between; color: var(--faint); font-size: 12px;
-  padding: 10px max(16px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
 .app { padding-bottom: 40px; }
 .app.splashing { padding-bottom: 0 !important; }
-.credits summary { cursor: pointer; list-style: none; text-decoration: underline; text-underline-offset: 3px; }
-.credits summary::-webkit-details-marker { display: none; }
-.credits[open] { flex-basis: 100%; order: 2; }
-.credits[open] summary { margin-bottom: 4px; }
-.mk { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .seg { display: inline-flex; background: var(--surface); border-radius: 10px; padding: 3px; flex-wrap: wrap; }
 .seg button { background: none; border: 0; border-radius: 8px; padding: 4px 10px; font-size: 12px; color: var(--sub); cursor: pointer; }
 .seg button[aria-pressed="true"] { background: #2c2c2c; color: #fff; font-weight: 700; }
-.pagefoot a { color: inherit; }
 @media (prefers-reduced-motion: reduce) { .dot { animation: none; } .progress i { transition: none; } }
 
 /* Setup screens */
@@ -555,18 +546,9 @@ const PHONE_LIST = [
   ["Samsung", "Galaxy S26 시리즈"],
 ];
 
-const OUTPUTS = [
-  { id: 'rt', name: '스피커', sub: 'Realtek High Definition Audio' },
-  { id: 'm2o', name: 'Out 1-2', sub: 'MOTU M2' },
-  { id: 'hdmi', name: 'DELL U2720Q', sub: 'NVIDIA High Definition Audio' },
-  { id: 'hp', name: '헤드폰', sub: 'USB Audio Device' },
-];
-const INPUTS = [
-  { id: 'm2i', name: 'MOTU M2', sub: '입력 2개', ch: ['Input 1', 'Input 2'] },
-  { id: 'umik', name: 'UMIK-1', sub: 'USB 측정 마이크', ch: ['Mono'] },
-  { id: 'rtin', name: '마이크 배열', sub: 'Realtek High Definition Audio', ch: ['Mono'] },
-];
-const SCENS = [['good', '모두 양호'], ['noise', '중간에 소음'], ['clip', '저음 찌그러짐'], ['tunefail', '튜닝 실패']];
+// the PC's speakers and mics, filled in by bridge.js from the audio engine
+const OUTPUTS = [];
+const INPUTS = [];
 const PH = {
   noise: { name: '방 소음 확인', short: '소음', dur: 2600 },
   L: { name: '왼쪽 스피커', short: 'L', dur: 6000 },
@@ -576,25 +558,13 @@ const PH = {
 // a measurement: room noise, then each speaker once. L+R (both together) is measured only when the analysis
 // suspects one speaker's wires are swapped (bridge.js); it is not used for tuning.
 const ORDER = ['noise', 'L', 'R'], SWEEPS = ['L', 'R'];
-// Real analysis from the app (analysis.js) once a measurement is done; null = show the example data below.
+// the analysis on screen (analysis.js via bridge.js); null until something has been measured
 let ANA = null;
-// example analysis for the mockup (values are made up); replaced in place by the real problems
-const ISSUES = [
-  { kind: 'tune', t: '60 Hz 근처 저음이 부풀어요', target: ['L', 'R'],
-    why: '방 크기 때문에 생기는 저음 울림이 이 대역을 키워요.', ev: 'L+R 측정에서 60 Hz 부근이 주변보다 약 6 dB 높아요.', fix: '자동 튜닝이 이 대역을 낮춰서 맞춰요.' },
-  { kind: 'tune', t: '왼쪽이 오른쪽보다 조금 커요', target: ['L'],
-    why: '스피커 볼륨이나 거리 차이 때문일 수 있어요.', ev: 'L이 R보다 평균 1.5 dB 커요.', fix: '자동 튜닝이 L을 1.5 dB 낮춰 맞춰요.' },
-  { kind: 'tune', t: '3~5 kHz 소리가 날카로워요', target: ['L', 'R'],
-    why: '스피커의 고음 특성 때문일 수 있어요.', ev: 'L, R 모두 4 kHz 부근이 약 4 dB 높아요.', fix: '자동 튜닝이 이 대역을 살짝 낮춰요.' },
-  { kind: 'phys', t: '120 Hz 근처 소리가 비어요', target: ['seat'],
-    why: '보통 벽이나 바닥에서 돌아온 소리와 겹쳐 서로 지워질 때 생겨요.', ev: 'L, R, L+R 모두 120 Hz 부근이 약 9 dB 낮아요.', fix: 'EQ로 올려도 잘 채워지지 않아요. 스피커를 벽에서 20~30 cm 옮기거나 앉는 자리를 조금 바꿔 보세요.' },
-  { kind: 'phys', t: '저음 울림이 길게 남아요', target: ['seat'],
-    why: '방이 저음을 오래 붙잡고 있어요. 물건이 적거나 벽이 딱딱한 방에서 흔해요.', ev: '80 Hz 부근 소리가 사라지는 데 약 0.6초 걸려요.', fix: 'EQ로는 줄어들지 않아요. 러그, 커튼, 소파 같은 부드러운 물건을 두거나 스피커를 방 모서리에서 떼어 보세요.' },
-];
-// ---------- example graphs for the detail screen (made-up data) ----------
+// the problems found in the measurement on screen (filled in by bridge.js)
+const ISSUES = [];
+// ---------- graphs of the measurement on screen (ANA) ----------
 const G = { W: 440, H: 250, l: 34, r: 10, t: 16, b: 26 };
 const gx = (f) => G.l + (G.W - G.l - G.r) * Math.log10(f / 20) / 3;
-const g = (x, m, s) => Math.exp(-(((x - m) / s) ** 2));
 // value of a real curve at f (curves are on ANA.freqs, a log grid)
 function anaAt(arr, f) {
   const fr = ANA.freqs, n = fr.length, x = Math.log(f / fr[0]) / Math.log(fr[n - 1] / fr[0]) * (n - 1);
@@ -602,23 +572,12 @@ function anaAt(arr, f) {
   return arr[i] * (1 - t) + arr[i + 1] * t;
 }
 const anaCh = (ch, o) => o[ch] || o.LR || o.L || o.R;
-function frDb(ch, f) {
-  if (ANA) return anaAt(anaCh(ch, ANA.fr), f);
-  const lf = Math.log10(f);
-  let d = 6 * g(lf, 1.78, 0.1) - 9 * g(lf, 2.08, 0.045) + 4 * g(lf, 3.6, 0.1) - Math.max(0, 1.6 - lf) * 30 - Math.max(0, lf - 4.2) * 16
-    + 1.1 * Math.sin(lf * 17 + (ch === 'R' ? 1.3 : ch === 'LR' ? 2.1 : 0)) * (0.5 + 0.5 * g(lf, 3, 0.8));
-  if (ch === 'L') d += 1.5; if (ch === 'LR') d += 4;
-  return d;
-}
-const wrap = (p) => ((p + 180) % 360 + 360) % 360 - 180;
-const phDeg = (ch, f) => ANA ? anaAt(anaCh(ch, ANA.ph), f) : wrap(-360 * f * (ch === 'R' ? 0.0003 : 0) - 70 * Math.atan(Math.log10(f / 60)) + (ch === 'R' ? 6 : 0) + (ch === 'LR' ? -10 : 0));
+function frDb(ch, f) { return anaAt(anaCh(ch, ANA.fr), f); }
+const phDeg = (ch, f) => anaAt(anaCh(ch, ANA.ph), f);
 function irAmp(ch, t) { // t in ms
-  if (ANA) { const v = anaCh(ch, ANA.irv), i = t / ANA.irMs * v.length, j = Math.floor(i); return j >= 0 && j < v.length - 1 ? v[j] + (v[j + 1] - v[j]) * (i - j) : 0; }
-  const pulse = (t0, a) => t < t0 ? 0 : a * Math.exp(-(t - t0) / 0.35) * Math.cos(2 * Math.PI * 2.2 * (t - t0));
-  const d = ch === 'R' ? 0.3 : 0;
-  return pulse(3 + d, ch === 'LR' ? 1 : 0.9) + pulse(4.8 + d, 0.28) + pulse(7.1 + d, -0.16);
+  const v = anaCh(ch, ANA.irv), i = t / ANA.irMs * v.length, j = Math.floor(i);
+  return j >= 0 && j < v.length - 1 ? v[j] + (v[j + 1] - v[j]) * (i - j) : 0;
 }
-const DECAY = [[50, 0.48], [80, 0.62], [125, 0.41], [250, 0.36], [500, 0.33], [1000, 0.31], [2000, 0.29], [4000, 0.26], [8000, 0.23]];
 const CH_STYLE = { L: 'stroke="#fff" stroke-width="2"', R: 'stroke="#8c8c8c" stroke-width="2"', LR: 'stroke="#fff" stroke-width="1.6" stroke-dasharray="5 4"' };
 function pathFrom(fn, xs, X, Y) { return xs.map((x, i) => (i ? 'L' : 'M') + X(x).toFixed(1) + ' ' + Y(fn(x)).toFixed(1)).join(''); }
 const logXs = Array.from({ length: 300 }, (_, i) => 20 * Math.pow(1000, i / 299));
@@ -631,20 +590,17 @@ const marker = (n, x, y) => `<g class="mkr ${S.dIssue === n - 1 ? 'sel' : ''}" d
 const band = (f0, f1, col) => `<rect x="${gx(f0)}" y="${G.t}" width="${gx(f1) - gx(f0)}" height="${G.H - G.t - G.b}" fill="${col}" opacity=".14"/>`;
 const OK = '#3ecf7a', WARN = '#ffc53d';
 function graph() {
-  const chs = ['L', 'R', 'LR'].filter(c => S.show[c]);
-  const tag = ANA ? '' : `<text class="ax" x="${G.W - G.r}" y="10" text-anchor="end">예시 데이터</text>`;
+  if (!ANA) return '';
+  const chs = ['L', 'R', 'LR'].filter(c => S.show[c]), tag = '';
   // numbered markers for the real problems on this tab
-  const realMarks = (tab, pos) => !ANA ? '' : ISSUES.map((it, i) => [it, i]).filter(([it]) => it.mark && it.mark.tab === tab).map(([it, i]) => { const p = pos(it); return p ? marker(i + 1, p[0], p[1]) : ''; }).join('');
-  const realBands = () => !ANA ? '' : ISSUES.filter(it => it.mark && it.mark.band).map(it => band(it.mark.band[0], it.mark.band[1], it.kind === 'tune' ? OK : WARN)).join('');
+  const realMarks = (tab, pos) => ISSUES.map((it, i) => [it, i]).filter(([it]) => it.mark && it.mark.tab === tab).map(([it, i]) => { const p = pos(it); return p ? marker(i + 1, p[0], p[1]) : ''; }).join('');
+  const realBands = () => ISSUES.filter(it => it.mark && it.mark.band).map(it => band(it.mark.band[0], it.mark.band[1], it.kind === 'tune' ? OK : WARN)).join('');
   let body = '';
   if (S.tab === 'fr') {
     const Y = (d) => G.t + (15 - Math.max(-20, Math.min(15, d))) / 35 * (G.H - G.t - G.b);
-    if (ANA) body = realBands() + xAxisF() + yAxis([10, 0, -10], Y, '')
+    body = realBands() + xAxisF() + yAxis([10, 0, -10], Y, '')
       + chs.map(c => `<path d="${pathFrom(f => frDb(c, f), logXs, gx, Y)}" fill="none" ${CH_STYLE[c]}/>`).join('')
       + realMarks('fr', it => { const f = it.mark.f, v = frDb(it.mark.ch || 'L', f); return [gx(f), Y(v + (it.kind === 'phys' ? -5 : 5))]; });
-    else body = band(45, 80, OK) + band(3000, 5000, OK) + band(105, 140, WARN) + xAxisF() + yAxis([10, 0, -10], Y, '')
-      + chs.map(c => `<path d="${pathFrom(f => frDb(c, f), logXs, gx, Y)}" fill="none" ${CH_STYLE[c]}/>`).join('')
-      + marker(1, gx(60), Y(13)) + marker(4, gx(120), Y(-14)) + marker(3, gx(4000), Y(11)) + marker(2, gx(700), Y(6));
   } else if (S.tab === 'ph') {
     const Y = (p) => G.t + (180 - p) / 360 * (G.H - G.t - G.b);
     body = xAxisF() + yAxis([180, 0, -180], Y, '°')
@@ -657,16 +613,15 @@ function graph() {
       + chs.map(c => `<path d="${pathFrom(t => irAmp(c, t), ts, X, Y)}" fill="none" ${CH_STYLE[c]}/>`).join('')
       + realMarks('ir', it => [X(2 + (ANA.arrival[it.mark.ch] || 0)), G.t + 12]);
   } else {
-    const rows = ANA ? ANA.decay.map(d => [d.f, d.t]) : DECAY, top = ANA ? Math.max(0.7, ...rows.map(r => (r[1] || 0) * 1.15)) : 0.7;
-    const hotF = ANA ? (ISSUES.find(it => it.mark && it.mark.tab === 'dc') || { mark: {} }).mark.f : 80;
+    const rows = ANA.decay.map(d => [d.f, d.t]), top = Math.max(0.7, ...rows.map(r => (r[1] || 0) * 1.15));
+    const hotF = (ISSUES.find(it => it.mark && it.mark.tab === 'dc') || { mark: {} }).mark.f;
     const n = rows.length, bw = (G.W - G.l - G.r) / n, Y = (s) => G.t + (top - s) / top * (G.H - G.t - G.b);
-    const ticks = ANA ? [top * 0.85, top * 0.57, top * 0.28].map(v => +v.toFixed(1)) : [0.6, 0.4, 0.2];
+    const ticks = [top * 0.85, top * 0.57, top * 0.28].map(v => +v.toFixed(1));
     body = yAxis(ticks, Y, 's') + rows.map(([f, s], i) => {
       const x = G.l + i * bw + bw * 0.18, w = bw * 0.64, hot = f === hotF, lab = `<text class="ax" x="${x + w / 2}" y="${G.H - 8}" text-anchor="middle">${f >= 1000 ? f / 1000 + 'k' : f}</text>`;
       if (s == null) return `<text class="ax" x="${x + w / 2}" y="${Y(0) - 6}" text-anchor="middle">–</text>` + lab;
       return `<rect x="${x}" y="${Y(s)}" width="${w}" height="${Y(0) - Y(s)}" rx="5" fill="${hot ? WARN : '#d9d9d9'}"/>` + lab;
-    }).join('') + (ANA ? realMarks('dc', it => { const i = rows.findIndex(r => r[0] === it.mark.f); return i < 0 ? null : [G.l + i * bw + bw / 2, Y(rows[i][1]) - 16]; })
-      : marker(5, G.l + 1 * bw + bw / 2, Y(0.62) - 16));
+    }).join('') + realMarks('dc', it => { const i = rows.findIndex(r => r[0] === it.mark.f); return i < 0 ? null : [G.l + i * bw + bw / 2, Y(rows[i][1]) - 16]; });
   }
   return `<svg viewBox="0 0 ${G.W} ${G.H}" role="img" aria-label="분석 그래프">${tag}${body}</svg>`;
 }
@@ -676,34 +631,26 @@ const TABS = [['fr', '주파수', '낮은 소리부터 높은 소리까지, 어�
   ['dc', '잔향', '대역마다 소리가 사라지는 데 걸리는 시간이에요. 길수록 울림이 오래 남아요.']];
 
 const NICE = { L: '왼쪽(L)', R: '오른쪽(R)', LR: '양쪽(L+R)' };
-const GAP = 1100, XFER = 1700;
-// ---------- auto tuning (mock) ----------
+// ---------- auto tuning (the work itself is in bridge.js and tune.js) ----------
+// up to three rounds of: calculate, apply, check measurement. The times only pace the progress bar.
 const TMAX = 3, TPH = [['calc', '보정값 계산', 1500], ['apply', '적용', 1300], ['verify', '확인 측정', 4200]];
-const TAMT = [0.6, 0.85, 0.95];          // how much of the EQ-fixable error is removed after each round (made up)
-const TFIX = [1, 0, 2];                  // which tune issue is finished after each round
 const TUNE = {};
 function resetTune() { Object.assign(TUNE, { round: 1, ph: 0, sub: 'run', t0: 0, prog: 0, amt: 0, done: [], early: false, finished: false, shake: false }); }
 resetTune();
 const tuneIdx = () => ISSUES.map((it, i) => [it, i]).filter(([it]) => it.kind === 'tune').map(([, i]) => i);
-function frFixed(f, amt) {
-  const lf = Math.log10(f);
-  return frDb('LR', f) - amt * (6 * g(lf, 1.78, 0.1) + 4 * g(lf, 3.6, 0.1)) - 4;
-}
 // called when a real tuning is finished and its result becomes a profile (the app's bridge.js fills this in)
 function tuneSaved() {}
 // both speakers together (power average of L and R) from a pair of real curves
 const bothAt = (fr, f) => fr.L && fr.R ? 10 * Math.log10((Math.pow(10, anaAt(fr.L, f) / 10) + Math.pow(10, anaAt(fr.R, f) / 10)) / 2) : anaAt(fr.L || fr.R || fr.LR, f);
 function tuneGraph() {
   const Y = (d) => G.t + (15 - d) / 35 * (G.H - G.t - G.b);
-  if (TUNE.real && TUNE.base) {
+  if (TUNE.base) {
     const aft = TUNE.after ? TUNE.after.fr : TUNE.pred;
     const before = `<path d="${pathFrom(f => bothAt(TUNE.base.fr, f), logXs, gx, Y)}" fill="none" stroke="#6f6f6f" stroke-width="2"/>`;
     const after = TUNE.amt > 0 && aft ? `<path d="${pathFrom(f => bothAt(aft, f), logXs, gx, Y)}" fill="none" stroke="#fff" stroke-width="2.2"${TUNE.after ? '' : ' stroke-dasharray="5 4"'}/>` : '';
     return `<svg viewBox="0 0 ${G.W} ${G.H}" role="img" aria-label="튜닝 전후 주파수 그래프">${xAxisF()}${yAxis([10, 0, -10], Y, '')}${before}${after}</svg>`;
   }
-  const before = `<path d="${pathFrom(f => frDb('LR', f) - 4, logXs, gx, Y)}" fill="none" stroke="#6f6f6f" stroke-width="2"/>`;
-  const after = TUNE.amt > 0 ? `<path d="${pathFrom(f => frFixed(f, TUNE.amt), logXs, gx, Y)}" fill="none" stroke="#fff" stroke-width="2.2"/>` : '';
-  return `<svg viewBox="0 0 ${G.W} ${G.H}" role="img" aria-label="튜닝 전후 주파수 그래프"><text class="ax" x="${G.W - G.r}" y="10" text-anchor="end">예시 데이터</text>${xAxisF()}${yAxis([10, 0, -10], Y, '')}${before}${after}</svg>`;
+  return '';
 }
 // ---------- a saved profile's measurement, opened from the main menu or the profile list ----------
 // Its own screen (like the menu: no 3D room, no progress bar); "돌아가기" always returns where it was opened.
@@ -755,7 +702,7 @@ function repGraph(p, has) {
   const after = has ? `<path d="${pathFrom(f => at(p.after, f), logXs, gx, Y)}" fill="none" stroke="#fff" stroke-width="2.2"/>` : '';
   return `<svg viewBox="0 0 ${G.W} ${G.H}" role="img" aria-label="튜닝 전후 주파수 그래프">${xAxisF()}${yAxis([10, 0, -10], Y, '')}${before}${after}</svg>`;
 }
-// ---------- main menu: music EQ (mock, nothing is applied to the system) ----------
+// ---------- main menu: music EQ (bridge.js writes it to Equalizer APO) ----------
 // 10 bands: the familiar graphic-EQ count, and still easy to read. Equalizer APO runs dozens of filters
 // with almost no CPU, so performance is not the limit (decided 2026-12-01).
 const EQ_MAX = 10, FS = 48000;
@@ -811,14 +758,9 @@ function eqSyncRow(i) {
   r.querySelector('[data-k="f"]').value = Math.round(b.f); r.querySelector('[data-k="g"]').value = b.g.toFixed(1); r.querySelector('[data-k="q"]').value = b.q.toFixed(1);
 }
 
-// ---------- speaker profiles (mock) ----------
+// ---------- speaker profiles (loaded and saved by bridge.js) ----------
 const PROF = []; let profInit = false;
-function ensureProf() {
-  if (profInit) return; profInit = true;
-  const out = OUTPUTS.find(o => o.id === S.out);
-  PROF.push({ name: S.profName, date: new Date().toLocaleDateString('ko-KR'), dev: out ? `${out.name} (${out.sub})` : '기본 출력 장치', cur: true });
-  PROF.push({ name: '책상 스피커', date: '2026. 11. 12.', dev: '스피커 (Realtek High Definition Audio)', cur: false });
-}
+function ensureProf() { profInit = true; }
 const curProf = () => PROF.find(p => p.cur);
 // the speaker Windows plays through now, when it isn't the one the current profile was measured on
 function otherSpeaker() {
@@ -827,24 +769,10 @@ function otherSpeaker() {
   return p.dev === o.name || p.dev.startsWith(o.name + ' (') ? null : o;
 }
 
-function startTune(retry) {
-  stopLoop(); resetTune(); if (retry) TUNE.retried = true; TUNE.t0 = performance.now(); render(); loop(tuneTick);
-}
-function tuneTick() {
-  if (TUNE.sub !== 'run') return stopLoop();
-  const dur = TPH[TUNE.ph][2], p = Math.min(1, (performance.now() - TUNE.t0) / dur);
-  TUNE.prog = p;
-  const bar = $('#tpg'); if (bar) bar.style.width = (p * 100) + '%';
-  if (S.scen === 'tunefail' && !TUNE.retried && TUNE.round === 1 && TPH[TUNE.ph][0] === 'apply' && p > 0.5) { TUNE.sub = 'fail'; stopLoop(); return render(); }
-  if (p < 1) return;
-  if (TPH[TUNE.ph][0] === 'verify') {           // a round ends after the check sweep
-    TUNE.amt = TAMT[TUNE.round - 1]; TUNE.done.push(tuneIdx()[TFIX[TUNE.round - 1]]);
-    if (TUNE.round >= TMAX) return finishTune();
-    TUNE.round++; TUNE.ph = 0;
-  } else TUNE.ph++;
-  TUNE.t0 = performance.now(); TUNE.prog = 0; render();
-}
-function tuneTarget() { const it = ISSUES[tuneIdx()[TFIX[TUNE.round - 1]]]; return it ? it.target : ['L', 'R']; }
+// auto tuning and its progress bar (bridge.js)
+function startTune(retry) {}
+function tuneTick() {}
+const tuneTarget = () => ['L', 'R'];
 
 // ---------- one flow: measure -> (quality check) -> auto tuning -> result ----------
 // called when a measurement is analysed: a problem with the take stops on the check screen; otherwise tuning
@@ -862,24 +790,17 @@ function beginTune() { S.tuneFrom = STEPS.indexOf('result'); S.openIssue = null;
 // tuning is over (finished, stopped early, or no more rounds): keep the profile and show the one result screen
 function finishTune() {
   TUNE.sub = 'done'; TUNE.finished = true; stopLoop(); S.renaming = false;
-  if (TUNE.real) tuneSaved();
-  else if (S.newProf && profInit) { // a new measurement makes a new profile and applies it
-    let n = 2; while (PROF.some(p => p.name === `My Speaker Profile ${n}`)) n++;
-    const out = OUTPUTS.find(o => o.id === S.out);
-    PROF.forEach(p => p.cur = false);
-    PROF.unshift({ name: `My Speaker Profile ${n}`, date: new Date().toLocaleDateString('ko-KR'), dev: out ? `${out.name} (${out.sub})` : '기본 출력 장치', cur: true });
-    S.profName = PROF[0].name; EQ.corr = true;
-  }
+  tuneSaved();
   S.newProf = false; S.openIssue = null;
   go(STEPS.indexOf('result'));
 }
 
 const S = {};
 function resetSetup() {
-  Object.assign(S, { step: 0, reached: 0, scen: S.scen || 'good',
+  Object.assign(S, { step: 0, reached: 0,
     type: null, model: null, modelBrand: null, meas: false, query: '',
     out: null, outVol: 0, tone: false, inp: null, ch: null, gain: 0, phoneLinked: false, linking: false,
-    lvlOn: false, outLvl: 0, setLvl: 0, autostart: true, resetAsk: false, fromSettings: null, newProf: false, prRen: null, prDel: null, checks: [false, false, false, false], openIssue: null, tab: 'fr', show: { L: true, R: true, LR: true }, dIssue: null, profName: 'My Speaker Profile', renaming: false, tuneFrom: null });
+    lvlOn: false, outLvl: 0, setLvl: 0, resetAsk: false, fromSettings: null, newProf: false, prRen: null, prDel: null, checks: [false, false, false, false], openIssue: null, tab: 'fr', show: { L: true, R: true, LR: true }, dIssue: null, profName: 'My Speaker Profile', renaming: false, tuneFrom: null });
 }
 resetSetup();
 const RUN = {};
@@ -930,19 +851,8 @@ const btnNext = (label = '다음') => `<div class="actions"><button class="btn p
 const opt = (attr, on, t, d = '', ico = '') => `<button class="opt" role="radio" aria-checked="${on}" ${attr}>${ico ? `<svg class="ico" viewBox="0 0 40 40" aria-hidden="true">${ico}</svg>` : ''}<span class="txt"><span class="t">${t}</span>${d ? `<span class="d">${d}</span>` : ''}</span><span class="chk" aria-hidden="true">✓</span></button>`;
 const levelBox = (id, label) => `<div class="now"><div class="lvl"><i id="${id}"></i></div><div class="lvlrow"><span>${label}</span><span class="st" id="${id}St"></span></div></div>`;
 
-function qrSVG() {
-  const N = 25, cells = [];
-  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const finder = (x, y) => (r, c) => { const a = r - y, b = c - x; if (a < 0 || b < 0 || a > 6 || b > 6) return null; return (a === 0 || a === 6 || b === 0 || b === 6 || (a >= 2 && a <= 4 && b >= 2 && b <= 4)); };
-  const fs = [finder(0, 0), finder(N - 7, 0), finder(0, N - 7)];
-  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-    let v = null; for (const f of fs) { const t = f(r, c); if (t !== null) v = t; }
-    const nearF = (r < 8 && c < 8) || (r < 8 && c > N - 9) || (r > N - 9 && c < 8);
-    if (v === null) v = nearF ? false : rnd() > .52;
-    if (v) cells.push(`<rect x="${c}" y="${r}" width="1.02" height="1.02"/>`);
-  }
-  return `<svg viewBox="-2 -2 ${N + 4} ${N + 4}" role="img" aria-label="연결용 QR 코드 (예시)" class="qr"><rect x="-2" y="-2" width="${N + 4}" height="${N + 4}" fill="#fff"/><g fill="#000">${cells.join('')}</g></svg>`;
-}
+// the QR code for the phone page (bridge.js draws the real one)
+function qrSVG() { return ''; }
 
 // too little signal: low peak, or the sweep barely rises above the room noise
 // a phone's mic always comes in quiet, so for a phone only the rise above the room noise counts
@@ -1033,7 +943,7 @@ const VIEWS = {
             <li><span>‘안전하지 않은 연결’ 경고가 나오면 그대로 들어가요<small class="phnote">아이폰: 세부사항 보기 → 이 웹 사이트 방문<br>안드로이드: 고급 → 계속<br>PC에서 직접 여는 페이지라서 처음 한 번만 나와요</small></span></li>
             <li>‘마이크 켜기’를 누르고 허용해요</li>
           </ol>
-          ${window.phoneWait ? window.phoneWait() : `<button class="textbtn" data-act="link" ${S.linking ? 'disabled' : ''}>${S.linking ? '휴대폰을 찾는 중…' : 'QR을 찍은 것처럼 해 보기 (목업)'}</button>`}
+          ${window.phoneWait ? window.phoneWait() : ''}
         </div>
         ${btnNext()}`;
       return `
@@ -1096,7 +1006,7 @@ const VIEWS = {
         <li>측정이 끝나면 튜닝까지 이어서 해요. 끝날 때까지 움직이지 마세요.</li>
       </ol>
     </div>
-    <div class="actions"><button class="btn primary" data-act="start">측정 시작하기</button>${DEV.on() ? '<button class="btn" data-act="devskip">개발자: 측정 건너뛰기</button>' : ''}</div>`,
+    <div class="actions"><button class="btn primary" data-act="start">측정 시작하기</button></div>`,
 
   run: () => {
     const ph = RUN.queue[RUN.qi], sub = RUN.sub;
@@ -1177,7 +1087,7 @@ const VIEWS = {
     const title = tuned ? (none ? '튜닝을 멈췄어요' : '튜닝이 끝났어요') : ISSUES.length ? `${ISSUES.length}개의 문제가<br>발견되었어요` : '큰 문제가<br>없어요';
     const lead = !tuned ? (polar ? '스피커 선을 바로 꽂은 뒤 다시 측정하면 튜닝까지 이어서 해요.' : '')
       : none ? '아직 바뀐 것이 없어요.' : TUNE.early ? '지금까지의 보정값을 적용했어요.'
-      : TUNE.real ? (ids.length ? `튜닝으로 해결되는 문제 ${ids.length}개 중 ${TUNE.done.length}개를 보정했어요.` : '보정값을 적용했어요.') : `튜닝으로 해결되는 문제 ${ids.length}개를 보정했어요.`;
+      : ids.length ? `튜닝으로 해결되는 문제 ${ids.length}개 중 ${TUNE.done.length}개를 보정했어요.` : '보정값을 적용했어요.';
     const out = OUTPUTS.find(o => o.id === S.out), dev = out ? `${out.name} (${out.sub})` : '기본 출력 장치';
     const name = S.renaming
       ? `<div class="pname-edit"><input class="search" id="profName" value="${esc(S.profName)}" maxlength="40" aria-label="프로필 이름"><button class="btn inline on" data-act="nameok">저장</button></div>`
@@ -1308,14 +1218,11 @@ const VIEWS = {
         ${row('마이크', esc(mic), '<button class="tool" data-act="chgmic">바꾸기</button>')}
       </div></section>
       <section><h2 class="sh">EQ 적용 상태</h2><div class="sgroup">
-        ${row('시스템 EQ', '<span class="stat ok"><i></i>시스템에 적용 중</span>')}
+        ${row('시스템 EQ', window.eqStatus ? window.eqStatus() : '–')}
         ${window.exclRow ? window.exclRow() : '<p class="snote">ASIO나 독점 모드로 소리를 내는 앱에는 EQ가 적용되지 않을 수 있어요.</p>'}
       </div></section>
-      <section><h2 class="sh">일반</h2><div class="sgroup">
-        ${row('Windows 시작 시 자동 실행', '', `<button class="switch" role="switch" aria-checked="${!!S.autostart}" data-act="autostart" aria-label="Windows 시작 시 자동 실행"><i></i></button>`)}
-      </div></section>
       <section><h2 class="sh">정보</h2><div class="sgroup">
-        ${row('버전', '0.1.0 (목업)')}
+        ${row('버전', APP_VER || '–')}
         <details class="sdet"><summary>오픈소스 라이선스</summary><p>Equalizer APO 1.4.2 · GNU GPL v2. 원본을 바꾸지 않고 함께 설치해요. 라이선스 전문과 소스 코드는 공식 사이트에서 볼 수 있어요.</p></details>
         <details class="sdet"><summary>3D 모델 출처</summary><p>3D 모델: <a href="https://sketchfab.com/3d-models/speaker-black-secondary-029cfbe02f0b4c3fadedd7a9a0b7b5dd" target="_blank" rel="noopener">Speaker Black Secondary</a> (Orfeas41), <a href="https://sketchfab.com/3d-models/human-head-41319c63c3d34f7ea6b04bf2b8c092f1" target="_blank" rel="noopener">Human head</a> (ADAMA), <a href="https://sketchfab.com/3d-models/microphone-582bfcf5fb594cc7a1d97eca93e27943" target="_blank" rel="noopener">Microphone</a> (AlexC3D) · <a href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, 크기·방향·색 조정</p></details>
       </div></section>
@@ -1400,13 +1307,13 @@ const VIEWS = {
     <div class="actions">${TUNE.shake ? '<button class="btn primary" data-act="again">처음부터 다시 측정</button>' : '<button class="btn primary" data-act="tuneretry">다시 시도</button>'}<button class="btn" data-act="tunecancel">원래대로 두기</button></div>`;
     const fin = sub === 'done', none = fin && TUNE.amt === 0;
     const title = !fin ? '자동 튜닝 중이에요' : none ? '튜닝을 멈췄어요' : '튜닝이 끝났어요';
-    const lead = !fin ? '' : none ? '아직 바뀐 것이 없어요.' : TUNE.early ? '지금까지의 보정값을 적용했어요.' : TUNE.real ? (TUNE.done.length ? `튜닝으로 해결되는 문제 ${ids.length}개 중 ${TUNE.done.length}개를 보정했어요.` : '보정값을 적용했어요.') : `튜닝으로 해결되는 문제 ${ids.length}개를 보정했어요.`;
+    const lead = !fin ? '' : none ? '아직 바뀐 것이 없어요.' : TUNE.early ? '지금까지의 보정값을 적용했어요.' : TUNE.done.length ? `튜닝으로 해결되는 문제 ${ids.length}개 중 ${TUNE.done.length}개를 보정했어요.` : '보정값을 적용했어요.';
     const rows = fin ? '' : `<div class="rows">${TPH.map(([k, t], i) => {
       const cur = i === TUNE.ph, v = cur ? `<span class="dot"></span>${k === 'verify' ? '측정 중' : '진행 중'}` : i < TUNE.ph ? '<span class="tick">✓</span>' : '대기';
       return `<div class="r ${cur ? 'run' : ''}"><span class="t">${t}</span><span class="v">${v}</span>${cur ? '<span class="bar"><i id="tpg"></i></span>' : ''}</div>`;
     }).join('')}</div><p class="hint tround">${TUNE.round}회째 · 최대 ${TMAX}회</p>`;
     const list = `<div class="tlist">${ids.map(i => {
-      const ok = TUNE.done.includes(i), cur = !fin && !ok && (TUNE.real || i === ids[TFIX[TUNE.round - 1]]);
+      const ok = TUNE.done.includes(i), cur = !fin && !ok;
       return `<div class="titem"><span class="num">${i + 1}</span><span class="t">${ISSUES[i].t}</span><span class="v ${ok ? 'ok' : ''}">${ok ? '완료' : cur ? '보정 중' : fin ? '그대로' : '대기'}</span></div>`;
     }).join('')}</div>`;
     return `
@@ -1438,10 +1345,7 @@ function roomCap() {
   return '';
 }
 
-// the mockup switches at the bottom are gone (2026-12-05); the example scenarios stay in the code for tests
-function renderMock() {}
 function render() {
-  renderMock();
   main.innerHTML = VIEWS[key()]();
   main.tabIndex = -1;
   const setup = S.step <= SETUP_END, menu = ['menu', 'profiles', 'settings', 'report'].includes(key());
@@ -1460,6 +1364,10 @@ function render() {
   if (key() === 'menu') eqDraw();
 }
 // the start button waits for the app to be ready: the start-up reads (bridge.js) and the 3D models; 5 s at most
+// the version of the screen files in use (a downloaded update can be newer than the installer)
+let APP_VER = '';
+(window.sfohAsset ? window.sfohAsset('version.json') : Promise.resolve('version.json'))
+  .then(u => fetch(u)).then(r => r.json()).then(o => { APP_VER = o.version || ''; if (key() === 'settings') render(); }).catch(() => {});
 const SPLASH = { boot: !window.__TAURI__, models: false };
 function splashCheck() { if (SPLASH.boot && SPLASH.models) $('#splash').classList.add('ready'); }
 window.addEventListener('sfoh-models', () => { SPLASH.models = true; splashCheck(); });
@@ -1472,7 +1380,7 @@ function showSplash() {
 function setFill(r) { r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%'); }
 function refreshNext() { const n = main.querySelector('[data-act="next"]'); if (n) n.disabled = !canNext(); }
 
-// ---------- simulated audio (nothing real) ----------
+// ---------- meters and the measurement run (bridge.js fills these in with the audio engine) ----------
 let raf = null;
 function stopLoop() { if (raf) cancelAnimationFrame(raf); raf = null; }
 function loop(fn) { stopLoop(); let last = 0; const tick = (ts) => { if (ts - last > 60) { fn(); last = ts; } raf = requestAnimationFrame(tick); }; raf = requestAnimationFrame(tick); }
@@ -1480,86 +1388,11 @@ function setLvl(id, db, cls = '', txt = '') {
   const l = $('#' + id); if (l) { l.style.width = lvlPct(db) + '%'; l.className = cls; }
   const st = $('#' + id + 'St'); if (st) { st.className = 'st ' + cls; st.textContent = txt; }
 }
-function startInMeter() {
-  if (!(S.ch || S.phoneLinked)) return;
-  loop(() => setLvl('inLvl', -58 + S.gain * 0.8 + (Math.random() * 6 - 3) + (Math.random() < .04 ? 12 : 0), '', '방 소음'));
-}
-function startLvMeter() {
-  loop(() => {
-    const db = Math.min(0, -70 + S.outLvl * 0.75 + S.gain * 0.2 + (Math.random() * 2.4 - 1.2));
-    const clip = db >= -1;
-    const rise = db + 58;   // the mock room noise sits near -58 dB
-    setLvl('lvLvl', db, clip ? 'clip' : rise >= 35 ? 'ok' : '', clip ? '너무 커요, 줄여 주세요' : S.outLvl <= 0 ? '천천히 올려 보세요'
-      : rise >= 35 ? '충분해요, 더 올리지 않아도 돼요' : rise >= 20 ? '측정할 수 있어요' : '출력 레벨을 조금 올려 주세요');
-  });
-}
-const gs = (x, m, s) => Math.exp(-(((x - m) / s) ** 2));
-const clipAbove = () => Math.max(1, S.setLvl - 4);
-
-function startRun(list, retry) {
-  if (retry) RUN.round++; else resetRun();
-  RUN.queue = list; RUN.qi = 0; RUN.accepted = false;
-  list.forEach(k => Object.assign(RUN.res[k], { state: 'wait', peak: -99, clip: false, event: false, db: null }));
-  S.step = STEPS.indexOf('run'); S.reached = Math.max(S.reached, S.step);
-  beginPhase();
-}
-function beginPhase() {
-  const ph = RUN.queue[RUN.qi];
-  RUN.sub = ph === 'noise' ? 'noise' : 'sweep';
-  RUN.t0 = performance.now(); RUN.prog = 0; RUN.f = 20;
-  Object.assign(RUN.res[ph], { state: 'run', peak: -99, clip: false, event: false });
-  render();
-}
-function finishPhase() {
-  RUN.res[RUN.queue[RUN.qi]].state = 'done';
-  if (RUN.qi < RUN.queue.length - 1) { RUN.sub = 'gap'; RUN.t0 = performance.now(); render(); return; }
-  RUN.sub = 'done'; stopLoop(); render();
-  setTimeout(() => { if (key() === 'run' && RUN.sub === 'done') measured(); }, 1700);
-}
-function sweepLevel(ph, f, p) {
-  const lf = Math.log10(f), r = RUN.res[ph];
-  let db = -70 + Math.max(S.outLvl, 40) * 0.75 + (S.type === 'phone' ? 3 : 0)
-    + 6 * gs(lf, 1.78, 0.14) - 7 * gs(lf, 2.15, 0.07) + 2 * Math.sin(lf * 11) * gs(lf, 2.9, 0.5)
-    - Math.max(0, 1.55 - lf) * 28 - Math.max(0, lf - 4.05) * 14
-    + (ph === 'R' ? -0.8 : 0) + (ph === 'LR' ? 4.5 : 0) + (Math.random() * 1.6 - 0.8);
-  if (S.scen === 'clip' && ph === 'R' && S.outLvl > clipAbove() && f > 34 && f < 100) { db = Math.max(db, -0.6 + Math.random() * 0.5); if (db >= -1) r.clip = true; }
-  if (S.scen === 'noise' && ph === 'L' && RUN.round === 0 && p > 0.46 && p < 0.53) { db = Math.max(db, -8 + Math.random() * 3); r.event = true; }
-  return Math.min(0, db);
-}
-function runTick() {
-  if (!active()) return;
-  const now = performance.now(), el = now - RUN.t0, ph = RUN.queue[RUN.qi], r = RUN.res[ph];
-  let db = null, txt = '', cls = '';
-  if (RUN.sub === 'noise') {
-    RUN.prog = Math.min(1, el / PH.noise.dur);
-    const base = S.scen === 'noise' && RUN.round === 0 ? -42 : -56;
-    db = base + (Math.random() * 4 - 2);
-    txt = base > -45 ? '조금 시끄러워요' : '조용해요'; cls = base > -45 ? 'high' : '';
-    if (RUN.prog >= 1) { r.db = base + 0.4; return finishPhase(); }
-  } else if (RUN.sub === 'sweep') {
-    RUN.prog = Math.min(1, el / PH[ph].dur);
-    RUN.f = 20 * Math.pow(1000, RUN.prog);
-    db = sweepLevel(ph, RUN.f, RUN.prog); r.peak = Math.max(r.peak, db);
-    if (db >= -1) { cls = 'clip'; txt = '찌그러졌어요'; }
-    else if (S.scen === 'noise' && ph === 'L' && RUN.round === 0 && RUN.prog > 0.46 && RUN.prog < 0.56) { cls = 'high'; txt = '다른 소리가 들어왔어요'; }
-    else txt = '잘 들어와요';
-    const fq = $('#fq'); if (fq) fq.innerHTML = fmtHz(RUN.f);
-    const mk = $('#bdMk'); if (mk) mk.style.left = RUN.prog * 100 + '%';
-    const bf = $('#bdFill'); if (bf) bf.style.width = RUN.prog * 100 + '%';
-    if (RUN.prog >= 1) {
-      if (S.type === 'phone') { RUN.sub = 'xfer'; RUN.t0 = now; RUN.prog = 0; render(); return; }
-      return finishPhase();
-    }
-  } else if (RUN.sub === 'xfer') {
-    RUN.prog = Math.min(1, el / XFER);
-    if (RUN.prog >= 1) return finishPhase();
-  } else if (RUN.sub === 'gap') {
-    db = -57 + (Math.random() * 3 - 1.5); txt = '쉬는 중';
-    if (el >= GAP) { RUN.qi++; return beginPhase(); }
-  }
-  const pg = $('#pg'); if (pg) pg.style.width = RUN.prog * 100 + '%';
-  if (db !== null) setLvl('lvl', db, cls, txt);
-}
+function startInMeter() {}
+function startLvMeter() {}
+function startRun(list, retry) {}
+function beginPhase() {}
+function runTick() {}
 
 // what the 3D room should show right now
 function scene3D() {
@@ -1617,14 +1450,6 @@ document.addEventListener('click', (e) => {
   if (!b) return;
   const d = b.dataset;
   if (d.act === 'expand') { const card = b.closest('.room'), on = !card.classList.contains('expanded'); card.classList.toggle('expanded', on); b.textContent = on ? '닫기' : '크게 보기'; b.setAttribute('aria-pressed', String(on)); return; }
-  if (d.sc && key() === 'tune') { S.scen = d.sc; renderMock(); return startTune(); }
-  if (d.sc && ['menu', 'profiles', 'settings', 'report'].includes(key())) { S.scen = d.sc; return renderMock(); }
-  if (d.sc) { S.scen = d.sc; if (S.step > SETUP_END) { stopLoop(); resetRun(); return go(STEPS.indexOf('ready')); } return renderMock(); }
-  if (d.act === 'skip') {
-    stopLoop(); resetRun();
-    Object.assign(S, { type: 'mic', meas: true, model: 'UMIK-1', modelBrand: 'miniDSP', out: 'm2o', outVol: 70, inp: 'umik', ch: 'Mono', outLvl: 62, setLvl: 62, checks: [true, true, true, true], reached: SETUP_END });
-    return go(STEPS.indexOf('ready'));
-  }
   if (d.act === 'begin') {
     const sp = $('#splash'), app = $('#app'), fast = matchMedia('(prefers-reduced-motion: reduce)').matches;
     sp.classList.add('out'); // logo fades out, then the first setup screen fades in
@@ -1650,11 +1475,9 @@ document.addEventListener('click', (e) => {
   if (d.act === 'tone') { S.tone = !S.tone; return render(); }
   if (d.inp) { S.inp = d.inp; const sel = INPUTS.find(i => i.id === d.inp); S.ch = sel.ch.length === 1 ? sel.ch[0] : null; render(); return startInMeter(); }
   if (d.ch) { S.ch = d.ch; render(); return startInMeter(); }
-  if (d.act === 'link') { S.linking = true; render(); return setTimeout(() => { if (!S.linking) return; S.linking = false; S.phoneLinked = true; render(); startInMeter(); }, 1400); }
   if (d.act === 'unlink') { S.phoneLinked = false; S.linking = false; stopLoop(); return render(); }
   if (d.act === 'lvl') { S.lvlOn = !S.lvlOn; render(); return S.lvlOn ? startLvMeter() : stopLoop(); }
-  if (d.act === 'devskip') { if (!window.devSkip || !window.devSkip()) return; return go(STEPS.indexOf('result')); }
-  if (d.act === 'start' || d.act === 'again') { window.devOff && window.devOff(); S.outLvl = Math.min(S.outLvl, S.setLvl || S.outLvl); return startRun(ORDER.slice(), false); }
+  if (d.act === 'start' || d.act === 'again') { S.outLvl = Math.min(S.outLvl, S.setLvl || S.outLvl); return startRun(ORDER.slice(), false); }
   if (d.act === 'stop') { RUN.sub = 'stopped'; RUN.res[RUN.queue[RUN.qi]].state = 'wait'; stopLoop(); return render(); }
   if (d.act === 'resume') return beginPhase();
   if (d.act === 'redo') return startRun(['noise', ...evaluate().problems], true);
@@ -1666,7 +1489,6 @@ document.addEventListener('click', (e) => {
   if (d.act === 'settings') { S.resetAsk = false; return go(STEPS.indexOf('settings')); }
   if (d.act === 'chgout') { S.fromSettings = 'out'; return go(STEPS.indexOf('output')); }
   if (d.act === 'chgmic') { S.fromSettings = 'mic'; return go(STEPS.indexOf('type')); }
-  if (d.act === 'autostart') { S.autostart = !S.autostart; return render(); }
   if (d.act === 'resetask') { S.resetAsk = true; return render(); }
   if (d.act === 'resetno') { S.resetAsk = false; return render(); }
   if (d.act === 'resetok') { PROF.length = 0; profInit = false; Object.assign(EQ, { bands: mkP(PRESETS['음색']['플랫']), preset: '플랫', dirty: false, sel: null, bypass: false, corr: true, hist: [], fut: [], user: {} }); stopLoop(); resetRun(); resetTune(); resetSetup(); go(0); return showSplash(); }
@@ -1774,7 +1596,6 @@ document.addEventListener('change', (e) => {
 
 <script src="vendor/three.min.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
-<script src="dev-meas.js"></script>
 <script>
 (function () {
   const host = document.getElementById('stage');
