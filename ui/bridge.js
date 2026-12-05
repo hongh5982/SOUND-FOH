@@ -1022,14 +1022,10 @@
     else if (S.ch && !inp.ch.includes(S.ch)) S.ch = inp.ch[0];
     setupSaved = setupJson();
   }
-  // "새로 측정해서 만들기" with a saved device that is not plugged in now: pick the devices first
+  // measuring again starts at the mic type (app.html); a phone that is no longer linked shows its QR again
   window.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('[data-act="newprof"]');
-    if (!b || (devId[S.out] && (phoneMic() ? micReady() : devId[S.inp]))) return;
-    e.stopPropagation(); e.preventDefault();
-    S.newProf = true; stopLoop(); resetRun(); S.openIssue = null; S.checks = [false, false, false, false];
-    if (phoneMic() && !micReady()) S.phoneLinked = false;
-    go(STEPS.indexOf(devId[S.out] ? 'input' : 'output'));
+    if (b && phoneMic() && !micReady()) S.phoneLinked = false;
   }, true);
 
   // saving follows changes: after each redraw and each input (dragging an EQ point changes it without a
