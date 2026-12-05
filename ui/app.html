@@ -239,6 +239,19 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 18px; height: 0; border-top: 2px solid #6f6f6f; }
 .legend i.lg-a { border-top-color: #fff; }
+/* measurement report (a profile's before/after) */
+.rep-ch { display: inline-flex; gap: 4px; background: var(--surface); border-radius: 12px; padding: 4px; align-self: flex-start; justify-self: start; width: max-content; }
+.rep-ch button { border: 0; background: none; color: var(--sub); font: inherit; font-size: 14px; font-weight: 600; padding: 7px 14px; border-radius: 9px; cursor: pointer; }
+.rep-ch button[aria-pressed="true"] { background: #fff; color: #000; }
+.rstats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.rstat { background: var(--surface); border-radius: 18px; padding: 14px 16px; display: grid; gap: 4px; }
+.rstat .t { font-size: 14px; color: var(--sub); font-weight: 600; }
+.rstat .v { display: flex; align-items: baseline; gap: 6px; font-size: 22px; flex-wrap: wrap; }
+.rstat .v .b { color: var(--sub); font-size: 17px; }
+.rstat .v .to { color: var(--sub); font-size: 15px; }
+.rstat .v .u { font-size: 14px; color: var(--sub); }
+.rstat .h { font-size: 12.5px; color: var(--sub); line-height: 1.4; }
+@media (max-width: 560px) { .rstats { grid-template-columns: minmax(0, 1fr); } }
 .tlist { display: grid; gap: 4px; background: var(--surface); border-radius: 20px; padding: 8px; }
 .titem { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px; }
 .titem .num { width: 24px; height: 24px; border-radius: 50%; background: #2c2c2c; font-size: 13px; font-weight: 800; display: grid; place-items: center; }
@@ -339,7 +352,7 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .sdanger:hover { background: var(--surface-2); }
 @media (max-width: 560px) { .srow { flex-wrap: wrap; } .srow .v { text-align: left; flex-basis: 100%; order: 3; } .srow .t { flex: 1; } }
 /* Splash: black screen with the logo; fades out, then the setup fades in */
-.splash { display: none; height: 100vh; height: 100dvh; grid-template-rows: 2fr auto 3fr auto; justify-items: center; text-align: center; transition: opacity .8s ease;
+.splash { display: none; height: 100vh; height: 100dvh; grid-template-rows: 1fr auto 1.4fr auto; justify-items: center; text-align: center; transition: opacity .8s ease;
   padding-bottom: max(40px, calc(env(safe-area-inset-bottom, 0px) + 24px)); }
 .splash-logo { grid-row: 2; }
 .splash-btn { grid-row: 4; }
@@ -347,8 +360,10 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .app.splashing .splash { display: grid; }
 .app.splashing > :not(.splash) { display: none; }
 .splash.out { opacity: 0; }
-.splash-logo { width: min(440px, 72vw); height: auto; display: block; }
-.splash-btn { width: min(320px, 100%); }
+.splash-logo { width: min(560px, 80vw); max-height: 34vh; object-fit: contain; height: auto; display: block; }
+/* "시작하기" shows once the app is ready (devices, profiles and the 3D room); until then only the logo */
+.splash-btn { width: min(320px, 100%); opacity: 0; visibility: hidden; transition: opacity .6s ease, visibility 0s linear .6s; }
+.splash.ready .splash-btn { opacity: 1; visibility: visible; transition: opacity .6s ease; }
 .app .top, .app .progress, .app .main, .app .pagefoot, .app .cap { transition: opacity .9s ease; }
 .app.enter .top, .app.enter .progress, .app.enter .main, .app.enter .pagefoot, .app.enter .cap { opacity: 0; transition: none; }
 .veil { position: absolute; inset: 0; border-radius: 24px; background: #000; opacity: 0; pointer-events: none; transition: opacity 1.1s ease; }
@@ -387,7 +402,7 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 </div>
 
 <script>
-const STEPS = ['start', 'type', 'model', 'output', 'input', 'level', 'place', 'ready', 'run', 'check', 'result', 'detail', 'tuneprep', 'tune', 'done', 'menu', 'profiles', 'settings'];
+const STEPS = ['start', 'type', 'model', 'output', 'input', 'level', 'place', 'ready', 'run', 'check', 'result', 'detail', 'tuneprep', 'tune', 'done', 'menu', 'profiles', 'settings', 'report'];
 const SETUP_END = 6; // last setup step index
 const key = () => STEPS[S.step];
 
@@ -693,21 +708,54 @@ function tuneGraph() {
   return `<svg viewBox="0 0 ${G.W} ${G.H}" role="img" aria-label="튜닝 전후 주파수 그래프"><text class="ax" x="${G.W - G.r}" y="10" text-anchor="end">예시 데이터</text>${xAxisF()}${yAxis([10, 0, -10], Y, '')}${before}${after}</svg>`;
 }
 // ---------- a saved profile's measurement, opened from the main menu or the profile list ----------
-const VIEW = { from: null, live: null, name: '', date: '' };
+// Its own screen (like the menu: no 3D room, no progress bar); "돌아가기" always returns where it was opened.
+const REP = { i: null, from: 'menu', live: null, more: false, ch: 'both' };
 function setAna(a, list) { ANA = a; ISSUES.length = 0; list.forEach(it => ISSUES.push(it)); if (window.anaText) window.anaText(); }
 function openMeas(i) {
   const p = PROF[i]; if (!p || !p.meas) return;
-  if (!VIEW.from) { VIEW.live = { ana: ANA, issues: ISSUES.slice() }; VIEW.from = key(); }
-  VIEW.name = p.name; VIEW.date = p.date;
+  if (REP.i == null) { REP.live = { ana: ANA, issues: ISSUES.slice(), tab: S.tab, show: { ...S.show }, open: S.openIssue }; REP.from = key(); }
+  REP.i = i; REP.more = false; REP.ch = 'both';
   setAna(p.meas, p.meas.issues || []);
-  S.dIssue = null; S.tab = 'fr';
-  go(STEPS.indexOf('detail'));
+  S.dIssue = null; S.tab = 'fr'; S.openIssue = null;
+  go(STEPS.indexOf('report'));
 }
 function closeMeas() {
-  const back = VIEW.from || 'menu';
-  setAna(VIEW.live.ana, VIEW.live.issues);
-  VIEW.from = null; VIEW.live = null; S.dIssue = null;
+  const back = REP.from || 'menu';
+  if (REP.live) { setAna(REP.live.ana, REP.live.issues); S.tab = REP.live.tab; S.show = REP.live.show; S.openIssue = REP.live.open; }
+  REP.i = null; REP.live = null; S.dIssue = null;
   go(STEPS.indexOf(back));
+}
+// numbers for the before/after comparison of a profile
+function repStats(p) {
+  const fq = p.meas.freqs, mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN;
+  const lvl = (a) => mean(a.filter((_, i) => fq[i] >= 200 && fq[i] <= 2000));
+  // how uneven, 100 Hz-12 kHz: RMS distance from the 200 Hz-2 kHz level after 1/6-octave smoothing
+  const rough = (a) => {
+    if (!a) return null;
+    const r = lvl(a), v = [];
+    fq.forEach((f, i) => {
+      if (f < 100 || f > 12000) return;
+      let sum = 0, n = 0;
+      fq.forEach((g2, j) => { if (Math.abs(Math.log2(g2 / f)) <= 1 / 12) { sum += a[j]; n++; } });
+      v.push(sum / n - r);
+    });
+    return Math.sqrt(mean(v.map(x => x * x)));
+  };
+  const both = (o) => { const r = ['L', 'R'].map(c => rough(o && o[c])).filter(x => x != null); return r.length ? mean(r) : null; };
+  const bal = (o) => o && o.L && o.R ? lvl(o.L) - lvl(o.R) : null;
+  const a0 = p.meas.arrival || {}, arr0 = a0.L != null && a0.R != null ? a0.R - a0.L : null;
+  let arr1 = null;
+  if (p.afterArr && p.afterArr.L != null && p.afterArr.R != null) arr1 = p.afterArr.R - p.afterArr.L;
+  else if (p.plan && arr0 != null) arr1 = arr0 + ((p.plan.ch.R || {}).delay || 0) - ((p.plan.ch.L || {}).delay || 0);
+  const has = !!(p.plan && p.after && p.after.L);
+  return { rough: [both(p.before), has ? both(p.after) : null], bal: [bal(p.before), has ? bal(p.after) : null], arr: [arr0, p.plan ? arr1 : null], has };
+}
+function repGraph(p, has) {
+  const Y = (d) => G.t + (15 - Math.max(-20, Math.min(15, d))) / 35 * (G.H - G.t - G.b);
+  const at = (o, f) => REP.ch === 'both' ? bothAt(o, f) : anaAt(o[REP.ch] || o.L || o.R, f);
+  const before = `<path d="${pathFrom(f => at(p.before, f), logXs, gx, Y)}" fill="none" stroke="#6f6f6f" stroke-width="2"/>`;
+  const after = has ? `<path d="${pathFrom(f => at(p.after, f), logXs, gx, Y)}" fill="none" stroke="#fff" stroke-width="2.2"/>` : '';
+  return `<svg viewBox="0 0 ${G.W} ${G.H}" role="img" aria-label="튜닝 전후 주파수 그래프">${xAxisF()}${yAxis([10, 0, -10], Y, '')}${before}${after}</svg>`;
 }
 // ---------- main menu: music EQ (mock, nothing is applied to the system) ----------
 // 10 bands: the familiar graphic-EQ count, and still easy to read. Equalizer APO runs dozens of filters
@@ -1162,7 +1210,7 @@ const VIEWS = {
   detail: () => {
     const tab = TABS.find(t => t[0] === S.tab), it = S.dIssue == null ? null : ISSUES[S.dIssue];
     return `
-    ${VIEW.from ? `<h1>측정 결과</h1><p class="sub">${esc(VIEW.name)} · ${VIEW.date}</p>` : '<h1>자세히 보기</h1>'}
+    <h1>자세히 보기</h1>
     <div class="body">
       <div class="tabs" role="tablist">${TABS.map(([k, t]) => `<button role="tab" aria-selected="${S.tab === k}" data-tab="${k}">${t}</button>`).join('')}</div>
       <p class="explain">${tab[2]}</p>
@@ -1170,7 +1218,7 @@ const VIEWS = {
       <div class="graph">${graph()}</div>
       ${it ? `<div class="dpanel"><span class="t">${S.dIssue + 1}. ${it.t}</span><dl class="why"><dt>원인</dt><dd>${it.why}</dd><dt>측정 근거</dt><dd>${it.ev}</dd><dt>개선 방법</dt><dd>${it.fix}</dd></dl></div>` : ''}
     </div>
-    <div class="actions">${VIEW.from ? '<button class="btn primary" data-act="measback">돌아가기</button>' : '<button class="btn primary" data-act="back">결과로 돌아가기</button>'}</div>`;
+    <div class="actions"><button class="btn primary" data-act="back">결과로 돌아가기</button></div>`;
   },
 
   tuneprep: () => `
@@ -1281,6 +1329,49 @@ const VIEWS = {
     </div>`;
   },
 
+  report: () => {
+    const p = PROF[REP.i];
+    if (!p || !p.meas) return `<h1>측정 결과</h1><p class="sub">이 프로필에는 측정 결과가 없어요.</p><div class="actions"><button class="btn primary" data-act="measback">돌아가기</button></div>`;
+    const st = repStats(p), has = st.has, done = Array.isArray(p.done) ? p.done : null;
+    const f1 = (v) => v == null || isNaN(v) ? '–' : Math.abs(v).toFixed(1);
+    const f2 = (v) => v == null || isNaN(v) ? '–' : Math.abs(v).toFixed(2);
+    const stat = (t, v, fmt, unit, hint) => `<div class="rstat"><span class="t">${t}</span>
+      <span class="v">${has && v[1] != null ? `<span class="b">${fmt(v[0])}</span><span class="to" aria-label="에서">→</span><b>${fmt(v[1])}</b>` : `<b>${fmt(v[0])}</b>`}<span class="u">${unit}</span></span>
+      <span class="h">${hint}</span></div>`;
+    const card = (it, i) => {
+      const open = S.openIssue === i;
+      const tv = done && it.kind === 'tune' ? (done.includes(i) ? '<span class="tv ok">보정됨</span>' : '<span class="tv">그대로</span>') : '';
+      return `<div class="issue ${open ? 'open' : ''}">
+        <button class="issue-h" data-issue="${i}" aria-expanded="${open}"><span class="num">${i + 1}</span><span class="txt"><span class="t">${it.t}</span></span>${tv}<span class="chev" aria-hidden="true">›</span></button>
+        ${open ? `<dl class="why"><dt>원인</dt><dd>${it.why}</dd><dt>측정 근거</dt><dd>${it.ev}</dd><dt>개선 방법</dt><dd>${it.fix}</dd></dl>` : ''}
+      </div>`;
+    };
+    const tab = TABS.find(t => t[0] === S.tab) || TABS[0], it = S.dIssue == null ? null : ISSUES[S.dIssue];
+    const more = REP.more ? `<section class="grp"><h2 class="grp-h">자세히 보기 <span class="cnt">튜닝 전 측정</span></h2>
+      <div class="tabs" role="tablist">${TABS.map(([k, t]) => `<button role="tab" aria-selected="${S.tab === k}" data-tab="${k}">${t}</button>`).join('')}</div>
+      <p class="explain">${tab[2]}</p>
+      ${S.tab !== 'dc' ? `<div class="chips">${[['L', 'L', ''], ['R', 'R', 'sw-r'], ['LR', 'L+R', 'sw-lr']].map(([k, t, c]) => `<button class="chip" aria-pressed="${S.show[k]}" data-ch2="${k}"><span class="sw ${c}"></span>${t}</button>`).join('')}</div>` : ''}
+      <div class="graph">${graph()}</div>
+      ${it ? `<div class="dpanel"><span class="t">${S.dIssue + 1}. ${it.t}</span><dl class="why"><dt>원인</dt><dd>${it.why}</dd><dt>측정 근거</dt><dd>${it.ev}</dd><dt>개선 방법</dt><dd>${it.fix}</dd></dl></div>` : ''}
+    </section>` : '';
+    return `
+    <h1>측정 결과</h1>
+    <p class="sub">${esc(p.name)} · ${esc(p.date || '')}${p.dev ? ' · ' + esc(p.dev) : ''}</p>
+    <div class="body">
+      ${has ? '' : '<div class="note">튜닝을 적용하지 않은 측정이에요. 측정한 그대로만 보여 줘요.</div>'}
+      <div class="seg rep-ch" role="group" aria-label="볼 스피커">${[['both', '양쪽'], ['L', '왼쪽(L)'], ['R', '오른쪽(R)']].map(([k, t]) => `<button data-repch="${k}" aria-pressed="${REP.ch === k}">${t}</button>`).join('')}</div>
+      <div class="graph">${repGraph(p, has)}<div class="legend"><span><i class="lg-b"></i>튜닝 전</span>${has ? '<span><i class="lg-a"></i>튜닝 후</span>' : ''}</div></div>
+      <div class="rstats">
+        ${stat('고르지 않은 정도', st.rough, f1, 'dB', '100 Hz~12 kHz, 작을수록 고르게 들려요')}
+        ${stat('좌우 음량 차이', st.bal, f1, 'dB', '0에 가까울수록 좋아요')}
+        ${stat('도착 시간 차이', st.arr, f2, 'ms', '0에 가까울수록 좋아요')}
+      </div>
+      ${ISSUES.length ? `<section class="grp"><h2 class="grp-h">찾은 문제 <span class="cnt">${ISSUES.length}</span></h2><div class="issues">${ISSUES.map(card).join('')}</div></section>` : '<p class="hint">큰 문제가 없었어요.</p>'}
+      ${more}
+    </div>
+    <div class="actions"><button class="btn primary" data-act="measback">돌아가기</button><button class="btn" data-act="repmore" aria-expanded="${REP.more}">${REP.more ? '자세히 보기 닫기' : '자세히 보기'}</button></div>`;
+  },
+
   profiles: () => {
     const cards = PROF.map((p, i) => `
       <div class="pcard ${p.cur ? 'cur' : ''}">
@@ -1362,11 +1453,12 @@ function render() {
   renderMock();
   main.innerHTML = VIEWS[key()]();
   main.tabIndex = -1;
-  const setup = S.step <= SETUP_END, menu = ['menu', 'profiles', 'settings'].includes(key());
+  const setup = S.step <= SETUP_END, menu = ['menu', 'profiles', 'settings', 'report'].includes(key());
   $('#app').classList.toggle('menu-mode', menu);
   $('#stepno').hidden = menu;
   $('#stepno').textContent = setup ? '초기 설정' : ['tuneprep', 'tune', 'done'].includes(key()) ? '튜닝' : '측정';
-  $('#prog').style.width = (S.step >= STEPS.length - 1 ? 100 : (S.step + (key() === 'run' && RUN.sub === 'done' ? 1 : 0.5)) / (STEPS.length - 1) * 100) + '%';
+  const last = STEPS.indexOf('settings');
+  $('#prog').style.width = (S.step >= last ? 100 : (S.step + (key() === 'run' && RUN.sub === 'done' ? 1 : 0.5)) / last * 100) + '%';
   $('#backBtn').hidden = S.step === 0 || key() === 'menu' || (key() === 'run' && (active() || RUN.sub === 'done')) || (key() === 'tune' && TUNE.sub === 'run');
   $('#gearBtn').hidden = key() !== 'menu';
   $('#roomCap').textContent = roomCap();
@@ -1374,6 +1466,11 @@ function render() {
   if (key() === 'run' && active()) { loop(runTick); runTick(); }
   if (key() === 'menu') eqDraw();
 }
+// the start button waits for the app to be ready: the start-up reads (bridge.js) and the 3D models; 5 s at most
+const SPLASH = { boot: !window.__TAURI__, models: false };
+function splashCheck() { if (SPLASH.boot && SPLASH.models) $('#splash').classList.add('ready'); }
+window.addEventListener('sfoh-models', () => { SPLASH.models = true; splashCheck(); });
+setTimeout(() => $('#splash').classList.add('ready'), 5000);
 function showSplash() {
   const sp = $('#splash'), app = $('#app');
   app.classList.add('splashing'); sp.classList.remove('out');
@@ -1528,7 +1625,7 @@ document.addEventListener('click', (e) => {
   const d = b.dataset;
   if (d.act === 'expand') { const card = b.closest('.room'), on = !card.classList.contains('expanded'); card.classList.toggle('expanded', on); b.textContent = on ? '닫기' : '크게 보기'; b.setAttribute('aria-pressed', String(on)); return; }
   if (d.sc && key() === 'tune') { S.scen = d.sc; renderMock(); return startTune(); }
-  if (d.sc && ['menu', 'profiles', 'settings'].includes(key())) { S.scen = d.sc; return renderMock(); }
+  if (d.sc && ['menu', 'profiles', 'settings', 'report'].includes(key())) { S.scen = d.sc; return renderMock(); }
   if (d.sc) { S.scen = d.sc; if (S.step > SETUP_END) { stopLoop(); resetRun(); return go(STEPS.indexOf('ready')); } return renderMock(); }
   if (d.act === 'skip') {
     stopLoop(); resetRun();
@@ -1549,7 +1646,7 @@ document.addEventListener('click', (e) => {
   if (d.act === 'next') return go(S.step + 1);
   if (d.act === 'back' && S.step === 1) { go(0); return showSplash(); }
   if (d.act === 'back' && S.fromSettings === 'mic' && key() === 'input') return go(STEPS.indexOf('model'));
-  if (d.act === 'back') { if (key() === 'detail' && VIEW.from) return closeMeas(); if (key() === 'run' || key() === 'check') return go(STEPS.indexOf('ready')); if (key() === 'detail' || key() === 'tune' || key() === 'done') { stopLoop(); return go(STEPS.indexOf('result')); } if (key() === 'tuneprep') return go(S.tuneFrom ?? STEPS.indexOf('result')); if (key() === 'profiles' || key() === 'settings') return go(STEPS.indexOf('menu')); if (S.fromSettings && S.step <= SETUP_END && (key() === 'output' || key() === 'type')) { S.fromSettings = null; return go(STEPS.indexOf('settings')); } return go(S.step - 1); }
+  if (d.act === 'back') { if (key() === 'report') return closeMeas(); if (key() === 'run' || key() === 'check') return go(STEPS.indexOf('ready')); if (key() === 'detail' || key() === 'tune' || key() === 'done') { stopLoop(); return go(STEPS.indexOf('result')); } if (key() === 'tuneprep') return go(S.tuneFrom ?? STEPS.indexOf('result')); if (key() === 'profiles' || key() === 'settings') return go(STEPS.indexOf('menu')); if (S.fromSettings && S.step <= SETUP_END && (key() === 'output' || key() === 'type')) { S.fromSettings = null; return go(STEPS.indexOf('settings')); } return go(S.step - 1); }
   if (d.type) {
     if (S.type !== d.type) Object.assign(S, { model: null, modelBrand: null, meas: false, query: '', inp: null, ch: null, phoneLinked: false, linking: false });
     S.type = d.type; return render();
@@ -1615,6 +1712,8 @@ document.addEventListener('click', (e) => {
   if (d.act === 'detail') { S.dIssue = null; return go(STEPS.indexOf('detail')); }
   if (d.act === 'meas') return openMeas(d.i == null ? PROF.findIndex(p => p.cur) : +d.i);
   if (d.act === 'measback') return closeMeas();
+  if (d.act === 'repmore') { REP.more = !REP.more; S.dIssue = null; return render(); }
+  if (d.repch) { REP.ch = d.repch; return render(); }
   if (d.tab) { S.tab = d.tab; S.dIssue = null; return render(); }
   if (d.ch2) { S.show[d.ch2] = !S.show[d.ch2]; if (!S.show.L && !S.show.R && !S.show.LR) S.show[d.ch2] = true; return render(); }
 });
@@ -1686,10 +1785,10 @@ document.addEventListener('change', (e) => {
 (function () {
   const host = document.getElementById('stage');
   const fb = document.getElementById('stageFallback');
-  if (!window.THREE) { fb.textContent = '3D 화면을 불러오지 못했어요.'; return; }
+  if (!window.THREE) { fb.textContent = '3D 화면을 불러오지 못했어요.'; SPLASH.models = true; splashCheck(); return; }
   let renderer;
   try { renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); }
-  catch (e) { fb.textContent = '이 기기에서는 3D 화면을 표시할 수 없어요.'; return; }
+  catch (e) { fb.textContent = '이 기기에서는 3D 화면을 표시할 수 없어요.'; SPLASH.models = true; splashCheck(); return; }
   fb.remove();
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -1726,9 +1825,11 @@ document.addEventListener('change', (e) => {
     if (!modelsOn) { modelJobs.push([url, use]); return; }
     fetchModel(url, use);
   }
+  window.sfohStartModels = () => startModels();
   function startModels() {
     if (modelsOn) return;
     modelsOn = true; modelT0 = performance.now(); modelLeft = modelJobs.length;
+    if (!modelLeft) window.dispatchEvent(new CustomEvent('sfoh-models', { detail: 0 }));
     modelJobs.splice(0).forEach(([u, f]) => fetchModel(u, f));
   }
   const modelDone = () => { dirty3D(); if (--modelLeft === 0) window.dispatchEvent(new CustomEvent('sfoh-models', { detail: Math.round(performance.now() - modelT0) })); };
@@ -2414,4 +2515,5 @@ document.addEventListener('change', (e) => {
 <script src="analysis.js"></script>
 <script src="tune.js"></script>
 <script src="sync.js"></script>
+<script src="measure.js"></script>
 <script src="bridge.js"></script>

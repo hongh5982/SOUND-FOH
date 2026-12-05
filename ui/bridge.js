@@ -392,18 +392,17 @@
     RUN.queue.forEach(k => { RUN.res[k].state = 'done'; });
     RUN.sub = 'xfer'; RUN.prog = 0; stopLoop(); render();
     const L = TAKE.layout;
-    let got, al;
+    let got;
     try {
       got = await phoneCollect(TAKE.rid, () => TAKE.on && RUN.sub === 'xfer');
       if (!got) return;
-      al = SYNC.align(got.data, got.rate, L);
     } catch (e) {
       return fail(errText(e));
     } finally {
       invoke('measure_stop');
     }
     TAKE.on = false;
-    await afterTake(al, got.rate, L);
+    await afterTake(got.data, got.rate, L);
   }
 
   async function finish() {
@@ -411,27 +410,28 @@
     RUN.queue.forEach(k => { RUN.res[k].state = 'done'; });
     RUN.sub = 'done'; stopLoop(); render();
     const L = TAKE.layout;
-    let al, rate;
+    let data;
     try {
-      const buf = await invoke('measure_take');
-      rate = L.in_rate;
-      al = SYNC.align(new Float32Array(buf), rate, L);
+      data = new Float32Array(await invoke('measure_take'));
     } catch (e) {
       return fail(errText(e));
     } finally {
       TAKE.on = false; invoke('measure_stop');
     }
-    await afterTake(al, rate, L);
+    await afterTake(data, L.in_rate, L);
   }
 
-  // a take lined up on the speakers' clock: analyse it, then go on (window.measured in app.html decides where)
-  async function afterTake(al, rate, L) {
+  // a recorded take: line it up on the speakers' clock and analyse it (in the worker), then go on
+  // (window.measured in app.html decides where)
+  async function afterTake(data, rate, L) {
     RUN.sub = 'done'; render();
-    await wait(30);                // let "결과를 확인하는 중…" show before the analysis runs
+    await wait(30);                // let "결과를 확인하는 중…" show first (matters when the sums run on the page)
     try {
-      analyse(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), syncInfo(al, rate));
+      const { t, sync } = await work('take', data, rate, L, RUN.res.noise.db);
+      await analyse(t, L, sync);
     } catch (e) {
-      return fail('측정 결과를 계산하지 못했어요: ' + e);
+      // the clock line-up says in words what went wrong (e.g. the chirps weren't heard)
+      return fail(/[가-힣]/.test(String(e && e.message)) ? errText(e) : '측정 결과를 계산하지 못했어요: ' + e);
     }
     if (key() !== 'run' || RUN.sub !== 'done') return;
     const lr = RUN.queue.includes('LR');
@@ -445,7 +445,6 @@
     }
     measured();
   }
-  const syncInfo = (al, rate) => ({ rate, ppm: +al.ppm.toFixed(1), startS: +al.start.toFixed(3), clear: Math.round(al.clear), jumpMs: +al.jumpMs.toFixed(2) });
 
   // the shake check: how far two responses of the same speaker differ, in dB, 200 Hz to 5 kHz.
   // A steady level change is left out (it is not a movement), so only the shape of the difference counts.
@@ -459,74 +458,36 @@
     return d.reduce((x, y) => x + Math.abs(y - m), 0) / d.length;
   }
 
-  // linear resampling when the mic runs at another sample rate than the speakers
-  function resample(x, from, to) {
-    const n = Math.floor(x.length * to / from), y = new Float32Array(n), k = from / to;
-    for (let i = 0; i < n; i++) { const p = i * k, j = Math.floor(p), f = p - j; y[i] = (x[j] || 0) * (1 - f) + (x[j + 1] || 0) * f; }
-    return y;
+  // the sums of one take and of the analysis live in measure.js / analysis.js and run in a worker (worker.js),
+  // so the screen keeps moving; if the worker can't start, they run here instead
+  const WORKER_FILES = ['dsp.js', 'analysis.js', 'sync.js', 'measure.js', 'worker.js'];
+  const WK = { w: null, start: null, n: 0, wait: new Map(), off: false };
+  function workerStart() {
+    if (WK.start) return WK.start;
+    WK.start = (async () => {
+      const text = (n) => (window.sfohAsset ? window.sfohAsset(n) : Promise.resolve(n)).then(u => fetch(u)).then(r => { if (!r.ok) throw new Error(n); return r.text(); });
+      const parts = await Promise.all(WORKER_FILES.map(text));
+      const w = new Worker(URL.createObjectURL(new Blob([parts.join('\n;\n')], { type: 'text/javascript' })));
+      w.onmessage = (e) => { const j = WK.wait.get(e.data.id); if (!j) return; WK.wait.delete(e.data.id); if (e.data.err != null) j.no(new Error(e.data.err)); else j.ok(e.data.r); };
+      // the worker itself broke (not an error in a sum): finish what waits here, and stop using it
+      w.onerror = (e) => { console.warn('analysis worker', e.message); WK.off = true; w.terminate(); WK.wait.forEach(j => j.local()); WK.wait.clear(); };
+      WK.w = w; return w;
+    })().catch(e => { console.warn('analysis worker unavailable', e); WK.off = true; return null; });
+    return WK.start;
   }
-
-  // turns one recorded take into an impulse response and level readings per sweep
-  function readTake(rec, offset, L, noiseFallback) {
-    const fs = L.out_rate;
-    if (L.in_rate !== fs) { rec = resample(rec, L.in_rate, fs); offset = Math.round(offset * fs / L.in_rate); }
-    const at = (s) => offset + s;   // program sample -> recording sample (same clock offset for the whole take)
-    const sw = sweepOf(fs, L.sweep_amp);
-    const freqs = DSP.logFreqs(240, 20, 20000), margin = Math.round(0.05 * fs);
-    const nz = L.segs.find(s => s.kind === 'noise');
-    let noiseDb = null;
-    if (nz) {
-      const a = Math.max(0, at(nz.start + Math.round(0.25 * fs))), b = Math.min(rec.length, at(nz.start + nz.len));
-      noiseDb = DSP.dbfs(DSP.rms(rec, a, b));
-    }
-    const nDb = noiseDb ?? noiseFallback ?? -90, runs = {};
-    L.segs.filter(s => s.kind === 'sweep').forEach(s => {
-      const dst = runs;
-      const tail = L.segs.find(t => t.kind === 'tail' && t.phase === s.phase && t.start >= s.start);
-      const a = Math.max(0, at(s.start) - margin), b = Math.min(rec.length, at(s.start + s.len + (tail ? tail.len : 0)));
-      const chunk = rec.subarray(a, b);
-      let pk = 0, hard = 0;
-      for (let i = 0; i < chunk.length; i++) { const v = Math.abs(chunk[i]); if (v > pk) pk = v; if (v >= 0.99) hard++; }
-      const sigDb = DSP.dbfs(DSP.rms(rec, Math.max(0, at(s.start)), Math.min(rec.length, at(s.start + s.len))));
-      const ir = DSP.deconvolve(chunk, sw, fs), p = DSP.peakIndex(ir, chunk.length);
-      // a sound in the room (door, cough) while the speaker had stopped: the end of the quiet tail is well above the room noise
-      let tailDb = null;
-      if (tail) {
-        const t1 = Math.min(rec.length, at(tail.start + tail.len)), t0 = Math.max(0, t1 - Math.round(TAIL_CHECK_S * fs));
-        if (t1 - t0 > fs * 0.2) tailDb = DSP.dbfs(DSP.rms(rec, t0, t1));
-      }
-      const distDb = distortion(ir, p, fs);
-      dst[s.phase] = {
-        ir, peak: p, peakDb: DSP.dbfs(pk), clip: hard >= 3, snr: sigDb - nDb,
-        event: tailDb != null && noiseDb == null && noiseFallback == null ? false : tailDb != null && tailDb > nDb + EVENT_DB,
-        tailDb, distDb, dist: distDb > DIST_DB,
-        delayMs: (p - (at(s.start) - a)) / fs * 1000, db: DSP.response(ir, fs, p, freqs, { smooth: 6 }),
-      };
+  const LOCAL = { take: (...a) => MEASURE.take(...a), run: (...a) => ANALYSIS.run(...a) };
+  async function work(op, ...args) {
+    const w = WK.off ? null : await workerStart();
+    if (!w || WK.off) return LOCAL[op](...args);
+    return new Promise((ok, no) => {
+      const id = ++WK.n;
+      WK.wait.set(id, { ok, no, local: () => { try { ok(LOCAL[op](...args)); } catch (e) { no(e); } } });
+      w.postMessage({ id, op, args });
     });
-    return { fs, freqs, noiseDb, runs };
-  }
-  // the same sweep for every speaker: one array, so DSP.deconvolve keeps its spectrum between speakers
-  let swMemo = null;
-  function sweepOf(fs, amp) {
-    if (!swMemo || swMemo.fs !== fs || swMemo.amp !== amp) swMemo = { fs, amp, sw: DSP.sweep(fs, 5, 20, 20000, amp) };
-    return swMemo.sw;
-  }
-  // quality limits for one sweep (starting values, to be tuned on real PCs)
-  const TAIL_CHECK_S = 0.7;  // the last part of the quiet tail, where the room has long gone quiet
-  const EVENT_DB = 10;       // ... this much above the room noise is a sound that came in
-  const DIST_DB = -20;       // the speaker's 2nd + 3rd harmonics this close to the main answer (10 %) = played too loud
-  // The exponential sweep puts the speaker's k-th harmonic L*ln(k) ahead of the main impulse (Farina): 0.50 s for
-  // the 2nd, 0.80 s for the 3rd. In the deconvolved result they sit at the far end. Their energy against the
-  // main one, in dB (2nd: a driver pushed hard; 3rd: clipping).
-  function distortion(ir, p, fs) {
-    const N = ir.length, Lsw = 5 / Math.log(1000), a = Math.round(0.002 * fs), b = Math.round(0.02 * fs);
-    const energy = (c) => { let e = 0; for (let i = -a; i < b; i++) { const v = ir[((c + i) % N + N) % N]; e += v * v; } return e; };
-    const e1 = energy(p), eh = energy(p - Math.round(Lsw * Math.LN2 * fs)) + energy(p - Math.round(Lsw * Math.log(3) * fs));
-    return e1 > 0 ? 10 * Math.log10(eh / e1 + 1e-12) : -120;
   }
 
-  function analyse(rec, offset, L = TAKE.layout, phone = null) {
-    const t = readTake(rec, offset, L, RUN.res.noise.db), fs = t.fs, freqs = t.freqs;
+  async function analyse(t, L, phone = null) {
+    const fs = t.fs, freqs = t.freqs, offset = 0;
     // timing: how long after the recording started the speaker sound started (ms), kept with the saved run
     const out = { when: new Date().toISOString(), outRate: L.out_rate, inRate: L.in_rate, level: S.outLvl, offset, startMs: +(offset / L.in_rate * 1000).toFixed(1), runs: {} };
     // the mic's sample rate, how far its clock was off (ppm) and when the first sync chirp arrived
@@ -547,7 +508,7 @@
     out.freqs = freqs.map(f => +f.toFixed(1));
     // a re-measure only redoes some speakers: keep the last good take of the others
     Object.keys(takes).forEach(k => { TAKES[k] = takes[k]; });
-    showAnalysis(fs);
+    await showAnalysis(fs);
     out.mic = ANA.mic || ''; out.spkLow = ANA.spkLow;
     out.issues = ISSUES.map(it => ({ kind: it.kind, t: it.t, ev: it.ev }));
     out.decay = ANA.decay; out.arrival = ANA.arrival;
@@ -558,9 +519,9 @@
   // ---------- results: problems and graphs from the real takes ----------
   const TAKES = {};
   let ANA_FS = 48000;
-  function showAnalysis(fs) {
+  async function showAnalysis(fs) {
     ANA_FS = fs;
-    ANA = ANALYSIS.run(TAKES, fs, micOpts());
+    ANA = await work('run', TAKES, fs, micOpts());
     ISSUES.length = 0;
     ANA.issues.forEach(it => ISSUES.push(it));
     S.openIssue = null; S.dIssue = null;
@@ -569,7 +530,7 @@
   // the impulse tab says which speaker arrives first, for the measurement on screen
   window.anaText = anaText;
   function anaText() {
-    const a = ANA.arrival || {}, tab = TABS.find(t => t[0] === 'ir');
+    const a = (ANA && ANA.arrival) || {}, tab = TABS.find(t => t[0] === 'ir');
     if (tab && a.L != null && a.R != null) {
       const d = a.R - a.L;
       tab[2] = Math.abs(d) < 0.05 ? '소리가 마이크에 도착한 순간이에요. L과 R이 거의 동시에 도착해요.'
@@ -787,13 +748,11 @@
         if (st.done && phone) {
           const got = await phoneCollect(CHECK.rid, live);
           if (!got) return null;
-          const al = SYNC.align(got.data, got.rate, L);
-          return readTake(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), RUN.res.noise.db);
+          return (await work('take', got.data, got.rate, L, RUN.res.noise.db)).t;
         }
         if (st.done) {
-          const buf = await invoke('measure_take');
-          const al = SYNC.align(new Float32Array(buf), L.in_rate, L);
-          return readTake(al.rec, 0, Object.assign({}, L, { in_rate: L.out_rate }), RUN.res.noise.db);
+          const data = new Float32Array(await invoke('measure_take'));
+          return (await work('take', data, L.in_rate, L, RUN.res.noise.db)).t;
         }
         if (st.played === 0 && performance.now() - t0 > 4000) throw new Error('스피커로 소리를 보낼 수 없어요.');
         if (performance.now() - t0 > limit) throw new Error('마이크 소리가 들어오지 않아요.');
@@ -852,7 +811,7 @@
       if (!t || !live()) return null;
       const takes = {};
       Object.entries(t.runs).forEach(([ph, x]) => { takes[ph] = { ir: x.ir, peak: x.peak, arrivalMs: x.delayMs }; });
-      return ANALYSIS.run(takes, t.fs, micOpts());
+      return work('run', takes, t.fs, micOpts());
     };
     // The correction didn't change the sound: the driver needs Equalizer APO attached another way.
     // Try the other ways; then a PC restart; after that, say the device can't be used.
@@ -945,6 +904,9 @@
       plan: TUNE.applied ? TUNE.plan : null,
       before: { L: r2(TUNE.base.fr.L), R: r2(TUNE.base.fr.R) }, after: { L: r2(after.L), R: r2(after.R) },
       meas: keepAna(TUNE.base),
+      // for the measurement report: which problems the check measurement found fixed, and the timing after
+      done: TUNE.applied && Array.isArray(TUNE.done) ? TUNE.done.slice() : undefined,
+      afterArr: TUNE.after && TUNE.after.arrival ? { L: TUNE.after.arrival.L, R: TUNE.after.arrival.R } : undefined,
     });
     S.profName = name; EQ.corr = true;
   };
@@ -989,7 +951,7 @@
   }
   let failAt = 0;
   function keepSound() {
-    if (!loaded || !['menu', 'profiles', 'settings', 'done'].includes(key())) return;
+    if (!loaded || !['menu', 'profiles', 'settings', 'done', 'report'].includes(key())) return;
     const want = soundText();
     if (want === EAPO.applied) return;
     if (EAPO.writing) return;                                  // looked at again once that write ends
@@ -1111,15 +1073,27 @@
     setupLoaded = true;
     let to = 'start';
     if (curProf() && setup && key() === 'start') {
+      // measured before: the logo fades out straight into the main menu ("시작하기" never shows)
       applySetup(setup);
-      $('#app').classList.remove('splashing'); $('#splash').classList.add('out');
       S.reached = STEPS.indexOf('menu');
-      go(STEPS.indexOf('menu'));
       to = 'menu';
+      const app = $('#app'), sp = $('#splash'), fast = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      await wait(Math.max(0, 700 - performance.now()));          // let the logo be seen for a moment
+      sp.classList.add('out');
+      setTimeout(() => {
+        if (key() !== 'start') return;
+        app.classList.remove('splashing'); app.classList.add('enter'); go(STEPS.indexOf('menu'));
+        requestAnimationFrame(() => requestAnimationFrame(() => app.classList.remove('enter')));
+      }, fast ? 0 : 800);
+    } else {
+      // first start: load the 3D room now; the start button fades in when it is ready
+      if (window.sfohStartModels) window.sfohStartModels();
+      SPLASH.boot = true; splashCheck();
     }
     window.SFOH_BOOTED = to;
     window.dispatchEvent(new Event('sfoh-booted'));
     kick();
+    setTimeout(workerStart, 2000);   // ready before the first measurement, after the start is done
     fillGuids().then(kick).catch(() => {});
     // start-up timing for finding slow PCs later: startup.log in the app's data folder
     const log = (line) => invoke('log_startup', { line: `${new Date().toISOString()} ${line}` }).catch(() => {});
