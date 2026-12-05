@@ -74,10 +74,41 @@
   win.onResized(() => syncMax());
   syncMax();
 
+  // Bigger window, bigger app: the whole page is scaled up in proportion (like Ctrl and + in a browser) so text, buttons
+  // and the 3D room grow together instead of sitting in the middle of black margins. 1280 x 860 is the size the
+  // screens are made for; a smaller window is left as it is (the layout adapts), a bigger one is scaled, up to 2.5 times.
+  const REF_W = 1280, REF_H = 860, ZOOM_MAX = 2.5;
+  let zoom = 1, fitTimer = 0;
+  const wv = () => {
+    try {
+      if (T.webview && T.webview.getCurrentWebview) return T.webview.getCurrentWebview();
+      if (T.webviewWindow && T.webviewWindow.getCurrentWebviewWindow) return T.webviewWindow.getCurrentWebviewWindow();
+    } catch (_) { /* not available */ }
+    return null;
+  };
+  async function fit() {
+    const view = wv();
+    if (!view || !view.setZoom) return;
+    // the window's real size, whatever the scale is now
+    const w = window.innerWidth * zoom, h = window.innerHeight * zoom;
+    const s = Math.round(Math.max(0.75, Math.min(ZOOM_MAX, Math.min(w / REF_W, h / REF_H))) * 100) / 100;
+    if (Math.abs(s - zoom) < 0.01) return;
+    const was = zoom;
+    zoom = s;   // set first: the resize that the scaling itself causes must read the new scale
+    try { await view.setZoom(s); }
+    catch (e) {
+      zoom = was;
+      T.core.invoke('log_startup', { line: `${new Date().toISOString()} window scale failed: ${e && e.message || e}` }).catch(() => {});
+    }
+  }
+  window.addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(fit, 120); });
+  window.sfohFit = fit;
+
   // The window starts hidden (no white flash). Show it once the first screen is drawn, then let the logo rise in.
   // (timers, not animation frames: a hidden window may not draw frames at all)
   setTimeout(async () => {
     try { await win.show(); await win.setFocus(); } catch (e) { console.error(e); }
     setTimeout(() => root.classList.remove('booting'), 150);
+    fit();
   }, 40);
 })();
