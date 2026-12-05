@@ -13,6 +13,7 @@ const ANALYSIS = (() => {
     maxPeaks: 3, maxDips: 2,
   };
   const C = 343; // speed of sound, m/s
+  const PAIR_HZ = 250; // same as TUNER.LIM.xoHz
 
   const logFreqs = (n, f1, f2) => Array.from({ length: n }, (_, i) => f1 * Math.pow(f2 / f1, i / (n - 1)));
   const FREQS = logFreqs(240, 20, 20000);
@@ -227,10 +228,19 @@ const ANALYSIS = (() => {
     // peaks and dips on what both speakers do (power average of L and R, or L+R when singles are missing)
     const both = fr.L && fr.R ? FREQS.map((_, i) => 10 * Math.log10((Math.pow(10, fr.L[i] / 10) + Math.pow(10, fr.R[i] / 10)) / 2)) : fr.LR;
     const dev = deviation(FREQS, both, lowHz);
-    extremes(FREQS, dev, 1, LIMITS.peakDb, lowHz, hiHz ? Math.min(12000, hiHz) : 12000).slice(0, LIMITS.maxPeaks).forEach(p => {
+    // below PAIR_HZ the two speakers add up as one, so bass bulges are read on L+R when it was measured
+    // (the tuner corrects the bass there too, with the same filters on both speakers)
+    const pair = !!(fr.LR && fr.L && fr.R), top = hiHz ? Math.min(12000, hiHz) : 12000;
+    const peaks = pair
+      ? [...extremes(FREQS, deviation(FREQS, fr.LR, lowHz), 1, LIMITS.peakDb, lowHz, PAIR_HZ).map(p => ({ ...p, src: 'L+R' })),
+        ...extremes(FREQS, dev, 1, LIMITS.peakDb, PAIR_HZ, top).map(p => ({ ...p, src: 'L, R' }))]
+        .sort((a, b) => Math.abs(b.dev) - Math.abs(a.dev))
+        .filter((p, i, all) => all.slice(0, i).every(k => Math.abs(Math.log2(k.f / p.f)) > 1 / 3))
+      : extremes(FREQS, dev, 1, LIMITS.peakDb, lowHz, top).map(p => ({ ...p, src: 'L, R' }));
+    peaks.slice(0, LIMITS.maxPeaks).forEach(p => {
       const [t, why] = peakText(p.f);
       issues.push({ kind: 'tune', t, target: ['L', 'R'], why,
-        ev: `L, R 측정에서 ${fmtF(p.f)} 부근이 주변보다 약 ${r1(p.dev)} dB 높아요.`, fix: '자동 튜닝이 이 대역을 낮춰서 맞춰요.',
+        ev: `${p.src} 측정에서 ${fmtF(p.f)} 부근이 주변보다 약 ${r1(p.dev)} dB 높아요.`, fix: '자동 튜닝이 이 대역을 낮춰서 맞춰요.',
         mark: { tab: 'fr', f: p.f, band: [p.f / Math.pow(2, 1 / 6), p.f * Math.pow(2, 1 / 6)] }, f: p.f, db: p.dev });
     });
     if (fr.L && fr.R) {

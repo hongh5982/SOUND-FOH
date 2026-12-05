@@ -562,7 +562,8 @@ const PH = {
 };
 // a measurement: room noise, then each speaker once. L+R (both together) is measured only when the analysis
 // suspects one speaker's wires are swapped (bridge.js); it is not used for tuning.
-const ORDER = ['noise', 'L', 'R'], SWEEPS = ['L', 'R'];
+// L+R: both speakers together, for the bass (the two add up as one there; see TUNER.LIM.xoHz)
+const ORDER = ['noise', 'L', 'R', 'LR'], SWEEPS = ['L', 'R', 'LR'];
 // the analysis on screen (analysis.js via bridge.js); null until something has been measured
 let ANA = null;
 // the problems found in the measurement on screen (filled in by bridge.js)
@@ -1035,7 +1036,7 @@ const VIEWS = {
       done: ['측정이 끝났어요', '결과를 계산하고 튜닝을 준비하는 중…'],
       stopped: ['측정을 멈췄어요', ''],
     }[sub];
-    const rows = [...ORDER, ...(RUN.queue.includes('LR') ? ['LR'] : [])].map(k => {
+    const rows = ORDER.map(k => {
       const r = RUN.res[k], cur = r.state === 'run';
       const v = cur ? `<span class="dot"></span>${sub === 'xfer' ? '받는 중' : '측정 중'}` : r.state === 'done' ? '<span class="tick">✓</span>' : '대기';
       return `<div class="r ${cur ? 'run' : ''}"><span class="t">${PH[k].name}</span><span class="v">${v}</span>${cur ? `<span class="bar"><i id="pg"></i></span>` : ''}</div>`;
