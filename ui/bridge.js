@@ -154,14 +154,24 @@
   });
 
   // ---------- phone as the mic: link by QR code, then record on the phone ----------
-  const PH = { link: null, err: '', connected: false, state: '', perr: '', seen: 0, busy: false, starting: null };
+  const PH = { link: null, err: '', connected: false, state: '', perr: '', seen: 0, busy: false, starting: null, net: null, waitSince: 0 };
   // a phone's mic hears little below about 60 Hz, so that range is left out of the problems and the tuning
   const PHONE_LOW_HZ = 60;
-  const micOpts = () => (phoneMic() ? { lowHz: PHONE_LOW_HZ } : {});
+  // the chosen mic's own response (ui/mic-curves.js), taken off the measurement; none for 'other' or a model without a graph
+  const micCurve = () => {
+    const M = typeof MIC_CURVES !== "undefined" ? MIC_CURVES : null;   // a top-level const is not a window property
+    if (!M || S.type === 'other' || !S.model) return null;
+    const id = M.map[`${S.modelBrand}|${S.model}`];
+    return id && M.curves[id] ? { curve: M.curves[id], name: `${S.modelBrand} ${S.model}` } : null;
+  };
+  const micOpts = () => Object.assign(phoneMic() ? { lowHz: PHONE_LOW_HZ } : {}, { mic: micCurve() });
   const PHONE_GONE = '휴대폰과 연결이 끊겼어요. 휴대폰의 Sound FOH 화면이 켜져 있는지, PC와 같은 Wi‑Fi인지 확인해 주세요.';
   // opens the phone page on the PC (once) and gets the address for the QR code
   function phoneOpen(fresh) {
     if (PH.starting && !fresh) return PH.starting;
+    PH.waitSince = performance.now();
+    setTimeout(() => { if (key() === 'input' && phoneMic() && !S.phoneLinked) render(); }, 20500);  // shows the help after 20 s
+    invoke('phone_network').then(n => { PH.net = n; if (key() === 'input' && phoneMic()) render(); }).catch(() => {});
     PH.starting = invoke('phone_start', { fresh: !!fresh }).then(l => { PH.link = l; PH.err = ''; }).catch(e => { PH.err = String(e); PH.starting = null; });
     return PH.starting.then(() => { if (key() === 'input' && phoneMic() && !S.phoneLinked) render(); });
   }
@@ -170,6 +180,13 @@
     if (!PH.link || !PH.link.qr) return '<div class="qr"></div>';
     return PH.link.qr.replace(/<\?xml[^>]*>/, '').replace('<svg', '<svg class="qr" role="img" aria-label="휴대폰 연결용 QR 코드"');
   };
+  // the PC's Wi‑Fi name, next to the QR code, so the phone can join the same network
+  window.phoneNet = function () {
+    if (!PH.net) return '';
+    if (PH.net.kind === 'wifi' && PH.net.name) return `<p class="phnet">PC Wi‑Fi: <b>${esc(PH.net.name)}</b><br>휴대폰도 이 Wi‑Fi에 연결해 주세요.</p>`;
+    if (PH.net.kind === 'wired') return '<p class="phnet">PC는 랜선으로 연결돼 있어요. 휴대폰은 같은 공유기의 Wi‑Fi에 연결해 주세요.</p>';
+    return '';
+  };
   // the line under the steps: what the PC is waiting for, and the address to type when the camera can't read the code
   window.phoneWait = function () {
     if (PH.err) return `<p class="engine-err" style="color:#ff5a52;font-size:14px;line-height:1.5">${esc(PH.err)}</p>`;
@@ -177,7 +194,13 @@
     const msg = PH.connected && PH.state === 'error' ? `휴대폰: ${esc(PH.perr)}`
       : PH.connected ? '휴대폰이 연결됐어요. 휴대폰에서 ‘마이크 켜기’를 눌러 주세요.'
       : '휴대폰을 기다리는 중…';
-    return `<p class="phwait">${msg}</p><p class="phurl">카메라로 안 되면 휴대폰 브라우저에 직접 입력: <b>${esc(PH.link.url)}</b></p>`;
+    // after 20 seconds without the phone, a short list of what usually goes wrong
+    const stuck = !PH.connected && PH.waitSince && performance.now() - PH.waitSince > 20000
+      ? `<div class="phhelp"><p>휴대폰이 안 붙으면 이것부터 확인해 주세요.</p><ul>
+          <li>휴대폰 Wi‑Fi 이름이 ${PH.net && PH.net.name ? `‘<b>${esc(PH.net.name)}</b>’` : 'PC와 같은 것'}인지 (끝의 _5G, _2.4G도 같아야 해요)</li>
+          <li>휴대폰의 모바일 데이터를 잠깐 끄고 QR을 다시 찍어 주세요</li>
+          <li>카페·회사 Wi‑Fi는 기기끼리 연결을 막은 경우가 많아요</li></ul></div>` : '';
+    return `<p class="phwait">${msg}</p>${stuck}<p class="phurl">카메라로 안 되면 휴대폰 브라우저에 직접 입력: <b>${esc(PH.link.url)}</b></p>`;
   };
   async function phonePoll() {
     if (!phoneMic() || PH.busy) return;
@@ -201,7 +224,7 @@
   window.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('[data-act="unlink"]');
     if (!b || !phoneMic()) return;
-    PH.link = null; PH.connected = false; PH.state = '';
+    PH.link = null; PH.connected = false; PH.state = ''; PH.net = null;
     phoneOpen(true);
   }, true);
 
@@ -268,10 +291,12 @@
   }
 
   const baseStartRun = startRun;
+  // step 1 of the shake check: a full run measures every speaker twice (the second result replaces the first)
+  const passesOf = (list) => [...list, ...list.filter(k => k !== 'noise')];
   startRun = function (list, retry) {
-    if (retry) RUN.round++; else { resetRun(); Object.keys(TAKES).forEach(k => delete TAKES[k]); }
+    if (retry) RUN.round++; else { resetRun(); Object.keys(TAKES).forEach(k => delete TAKES[k]); list = passesOf(list); }
     RUN.queue = list; RUN.qi = 0; RUN.accepted = false;
-    list.forEach(k => Object.assign(RUN.res[k], { state: 'wait', peak: -99, clip: false, event: false, db: null, snr: null, fr: null }));
+    list.forEach(k => Object.assign(RUN.res[k], { state: 'wait', peak: -99, clip: false, event: false, db: null, snr: null, fr: null, shake: false }));
     S.step = STEPS.indexOf('run'); S.reached = Math.max(S.reached, S.step);
     RUN.sub = 'gap'; RUN.prog = 0;
     TAKE.layout = null;
@@ -308,14 +333,16 @@
 
     // where in the program are we?
     const pos = TAKE.played, seg = shownSeg(L, pos);
-    const qi = seg.kind === 'lead' ? 0 : Math.max(0, RUN.queue.indexOf(seg.phase));
+    const qi = seg.kind === 'lead' ? 0 : passIndex(L, seg);
     const sub = seg.kind === 'noise' ? 'noise' : seg.kind === 'sweep' ? 'sweep' : 'gap';
     const prog = Math.min(1, Math.max(0, (pos - seg.start) / seg.len));
     const changed = qi !== RUN.qi || sub !== RUN.sub;
     RUN.qi = qi; RUN.sub = sub; RUN.prog = sub === 'gap' ? 0 : prog;
-    RUN.queue.forEach((k, i) => {
-      const r = RUN.res[k];
-      r.state = i < qi || (i === qi && seg.kind === 'tail') ? 'done' : i === qi && sub !== 'gap' ? 'run' : 'wait';
+    // a speaker can be in the queue twice: its row is 'done' once an earlier pass has finished
+    const curKey = RUN.queue[qi];
+    const doneKeys = new Set(RUN.queue.slice(0, qi).concat(seg.kind === 'tail' ? [curKey] : []));
+    [...new Set(RUN.queue)].forEach(k => {
+      RUN.res[k].state = k === curKey && seg.kind !== 'tail' && sub !== 'gap' ? 'run' : doneKeys.has(k) ? 'done' : 'wait';
     });
     if (sub === 'sweep') RUN.f = 20 * Math.pow(1000, prog);
     if (changed) return render();
@@ -335,6 +362,19 @@
       : sub === 'sweep' ? (db < -45 || db < floor + 10 ? '소리가 작아요' : '잘 들어와요') : '쉬는 중';
     setLvl('lvl', db, db >= -1 ? 'clip' : sub === 'noise' && db > -45 ? 'high' : '', txt);
   };
+
+  // which queue entry a segment belongs to: the n-th pass of its speaker
+  // (sweep and tail belong to the sweep they follow; sync and gap belong to the sweep that comes next)
+  function passIndex(L, seg) {
+    const occ = [];
+    RUN.queue.forEach((k, i) => { if (k === seg.phase) occ.push(i); });
+    if (!occ.length) return 0;
+    const sw = L.segs.filter(s => s.kind === 'sweep' && s.phase === seg.phase);
+    let n;
+    if (seg.kind === 'sweep' || seg.kind === 'tail') { n = 0; sw.forEach((s, j) => { if (s.start <= seg.start) n = j; }); }
+    else { n = sw.findIndex(s => s.start >= seg.start); if (n < 0) n = Math.max(0, sw.length - 1); }
+    return occ[Math.min(n, occ.length - 1)];
+  }
 
   // a phone take's sync chirps: the first counts as the start (lead), the last as the end (last tail);
   // the one before a sweep is the pause before that sweep
@@ -386,6 +426,17 @@
     if (key() === 'run' && RUN.sub === 'done') go(STEPS.indexOf('check'));
   }
 
+  // the shake check: how far two responses of the same speaker differ, in dB, 200 Hz to 5 kHz.
+  // A steady level change is left out (it is not a movement), so only the shape of the difference counts.
+  const SHAKE_DB = 1.5; // starting value; tune on a real PC (still hold ~0.2 dB, moved ~2.5 dB)
+  function shakeDiff(a, b, freqs) {
+    const d = [];
+    freqs.forEach((f, i) => { if (f >= 200 && f <= 5000 && isFinite(a[i]) && isFinite(b[i])) d.push(a[i] - b[i]); });
+    if (!d.length) return 0;
+    const m = d.reduce((x, y) => x + y, 0) / d.length;
+    return d.reduce((x, y) => x + Math.abs(y - m), 0) / d.length;
+  }
+
   // linear resampling when the mic runs at another sample rate than the speakers
   function resample(x, from, to) {
     const n = Math.floor(x.length * to / from), y = new Float32Array(n), k = from / to;
@@ -406,8 +457,10 @@
       const a = Math.max(0, at(nz.start + Math.round(0.25 * fs))), b = Math.min(rec.length, at(nz.start + nz.len));
       noiseDb = DSP.dbfs(DSP.rms(rec, a, b));
     }
-    const nDb = noiseDb ?? noiseFallback ?? -90, runs = {};
+    const nDb = noiseDb ?? noiseFallback ?? -90, runs = {}, runs2 = {}, seen = {};
     L.segs.filter(s => s.kind === 'sweep').forEach(s => {
+      // the first pass of a speaker goes to runs, the second pass to runs2 (for the shake check)
+      const pass = seen[s.phase] = (seen[s.phase] || 0) + 1, dst = pass === 1 ? runs : runs2;
       const tail = L.segs.find(t => t.kind === 'tail' && t.phase === s.phase);
       const a = Math.max(0, at(s.start) - margin), b = Math.min(rec.length, at(s.start + s.len + (tail ? tail.len : 0)));
       const chunk = rec.subarray(a, b);
@@ -415,12 +468,12 @@
       for (let i = 0; i < chunk.length; i++) { const v = Math.abs(chunk[i]); if (v > pk) pk = v; if (v >= 0.99) hard++; }
       const sigDb = DSP.dbfs(DSP.rms(rec, Math.max(0, at(s.start)), Math.min(rec.length, at(s.start + s.len))));
       const ir = DSP.deconvolve(chunk, sw, fs), p = DSP.peakIndex(ir, chunk.length);
-      runs[s.phase] = {
+      dst[s.phase] = {
         ir, peak: p, peakDb: DSP.dbfs(pk), clip: hard >= 3, snr: sigDb - nDb,
         delayMs: (p - (at(s.start) - a)) / fs * 1000, db: DSP.response(ir, fs, p, freqs, { smooth: 6 }),
       };
     });
-    return { fs, freqs, noiseDb, runs };
+    return { fs, freqs, noiseDb, runs, runs2 };
   }
 
   function analyse(rec, offset, L = TAKE.layout, phone = null) {
@@ -441,9 +494,19 @@
       out.runs[ph] = { peakDb: +x.peakDb.toFixed(1), clip: x.clip, snr: +x.snr.toFixed(1), delayMs: +x.delayMs.toFixed(2), db: x.db.map(v => +v.toFixed(2)) };
     });
     out.freqs = freqs.map(f => +f.toFixed(1));
+    // shake check: the same speaker measured twice should give the same response; the second pass is kept
+    // only for comparison and the first one is still the saved result
+    out.shake = {};
+    Object.keys(t.runs2 || {}).forEach(ph => {
+      if (!t.runs[ph]) return;
+      const d = shakeDiff(t.runs[ph].db, t.runs2[ph].db, freqs);
+      out.shake[ph] = +d.toFixed(2);
+      RUN.res[ph].shake = d > SHAKE_DB;
+    });
     // a re-measure only redoes some speakers: keep the last good take of the others
     Object.keys(takes).forEach(k => { TAKES[k] = takes[k]; });
     showAnalysis(fs);
+    out.mic = ANA.mic || '';
     out.issues = ISSUES.map(it => ({ kind: it.kind, t: it.t, ev: it.ev }));
     out.decay = ANA.decay; out.arrival = ANA.arrival;
     invoke('save_measurement', { json: JSON.stringify(out) }).catch(() => {});
