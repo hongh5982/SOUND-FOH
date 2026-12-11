@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The app page may call only SOUND FOH's own commands (save a file, report the language).",
+  "windows": ["main"],
+  "permissions": ["allow-save-file", "allow-set-lang"]
+}

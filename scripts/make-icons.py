@@ -1,4 +1,6 @@
-"""Make the app icon (build/icon.png 1024x1024, icon.ico, icon.icns): the orange S of the logo on a dark rounded square.
+"""Make the desktop app icon desktop/src-tauri/app-icon.png (1024x1024): the orange S of the logo built into
+index.html, on a dark (#0e1012) rounded square. Then make every icon size with:
+    cd desktop && npx tauri icon src-tauri/app-icon.png
 Run: python3 scripts/make-icons.py (needs Pillow)."""
 import sys
 from PIL import Image, ImageDraw, ImageFilter
@@ -8,7 +10,7 @@ root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 html = open(os.path.join(root, 'index.html'), encoding='utf-8').read()
 logo = re.search(r'data:image/png;base64,([A-Za-z0-9+/=]+)', html).group(1)
 im = Image.open(io.BytesIO(base64.b64decode(logo))).convert('RGBA')
-out = os.path.join(root, 'build', 'icon.png')
+out = os.path.join(root, 'desktop', 'src-tauri', 'app-icon.png')
 px = im.load(); W, H = im.size
 mask = Image.new('L', im.size, 0); m = mask.load()
 for y in range(H):
@@ -36,5 +38,3 @@ orange = Image.new('RGBA', (w,h), (0xff,0x7a,0x59,255))
 bg.paste(orange, ((big-w)//2, (big-h)//2), Sb)
 icon = bg.resize((N,N), Image.LANCZOS)
 icon.save(out)
-icon.save(os.path.join(root, 'build', 'icon.ico'), sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
-icon.save(os.path.join(root, 'build', 'icon.icns'))

@@ -1,2 +1,1 @@
-/* 마이크 권한 창 문구 */
 "NSMicrophoneUsageDescription" = "SOUND FOH는 방의 소리를 측정하고 분석하기 위해 마이크를 사용합니다.";

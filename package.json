@@ -1,125 +1,16 @@
 {
-  "name": "sound-foh",
-  "productName": "SOUND FOH",
+  "name": "sfoh",
   "private": true,
-  "version": "1.0.0",
-  "description": "SOUND FOH room tuning and measurement app",
-  "author": "SOUND FOH",
-  "homepage": "https://github.com/hongh5982/SOUND-FOH",
-  "main": "electron/main.js",
-  "macAutoUpdate": false,
+  "version": "0.7.0",
   "scripts": {
-    "start": "node scripts/prepare-fonts.js && electron .",
-    "dist": "node scripts/prepare-fonts.js && electron-builder --publish never",
-    "dist:dir": "node scripts/prepare-fonts.js && electron-builder --dir --publish never",
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
-  },
-  "dependencies": {
-    "electron-updater": "6.8.11"
+    "build": "tauri build",
+    "start": "cd desktop && tauri dev",
+    "dist": "cd desktop && tauri build"
   },
   "devDependencies": {
     "@fontsource/ibm-plex-sans-kr": "5.3.1",
-    "@tauri-apps/cli": "^2",
-    "electron": "45.7.0",
-    "electron-builder": "26.18.0"
-  },
-  "build": {
-    "appId": "com.soundfoh.app",
-    "productName": "SOUND FOH",
-    "copyright": "© SOUND FOH",
-    "directories": {
-      "output": "dist",
-      "buildResources": "build"
-    },
-    "files": [
-      "index.html",
-      "electron/**/*",
-      "build/icon.png",
-      "package.json"
-    ],
-    "asar": true,
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "hongh5982",
-        "repo": "SOUND-FOH",
-        "releaseType": "release"
-      }
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis-web",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        }
-      ],
-      "icon": "build/icon.ico"
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "SOUND FOH",
-      "uninstallDisplayName": "SOUND FOH",
-      "deleteAppDataOnUninstall": false,
-      "installerLanguages": [
-        "ko_KR",
-        "en_US"
-      ],
-      "multiLanguageInstaller": true
-    },
-    "mac": {
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "universal"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "universal"
-          ]
-        }
-      ],
-      "category": "public.app-category.music",
-      "icon": "build/icon.icns",
-      "hardenedRuntime": true,
-      "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist",
-      "extendInfo": {
-        "NSMicrophoneUsageDescription": "SOUND FOH uses the microphone to measure and analyze the sound of your room. / SOUND FOH는 방의 소리를 측정하고 분석하기 위해 마이크를 사용합니다.",
-        "CFBundleDevelopmentRegion": "en"
-      },
-      "extraResources": [
-        {
-          "from": "build/mac/ko.lproj",
-          "to": "ko.lproj"
-        },
-        {
-          "from": "build/mac/en.lproj",
-          "to": "en.lproj"
-        }
-      ],
-      "artifactName": "SoundFOH-${version}-${arch}.${ext}"
-    },
-    "dmg": {
-      "artifactName": "SoundFOH-${version}-${arch}.${ext}"
-    },
-    "linux": {
-      "target": "dir",
-      "icon": "build/icon.png"
-    },
-    "nsisWeb": {
-      "artifactName": "SoundFOH-Setup-${version}.${ext}"
-    }
+    "@tauri-apps/cli": "^2"
   }
 }
