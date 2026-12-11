@@ -1,0 +1,15 @@
+name: TEMP mac runner probe
+on:
+  push:
+    branches: ['claude/laughing-gates-fl0st7']
+    paths: ['.github/workflows/tmp-mac-probe.yml']
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-13, macos-14, macos-15, macos-26, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - run: sw_vers; uname -m
