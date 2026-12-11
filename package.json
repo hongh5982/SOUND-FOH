@@ -5,9 +5,12 @@
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "start": "cd desktop && tauri dev",
+    "dist": "cd desktop && tauri build"
   },
   "devDependencies": {
+    "@fontsource/ibm-plex-sans-kr": "5.3.1",
     "@tauri-apps/cli": "^2"
   }
 }

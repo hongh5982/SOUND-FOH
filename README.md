@@ -1,3 +1,82 @@
+# SOUND FOH 측정 앱 (index.html · 데스크톱 앱)
+
+저장소 루트의 `index.html` 한 파일이 룸 튜닝 측정 프로그램입니다(실시간 분석, 스윕 측정, EQ, 룸 모드).
+같은 파일을 브라우저에서 그대로 쓰거나, Windows·Mac 데스크톱 앱으로 설치해 쓸 수 있습니다.
+데스크톱 앱은 운영체제에 들어 있는 웹 엔진(Windows: WebView2(Edge), Mac: WebKit(Safari))으로 `index.html`을 띄워서
+설치 파일이 작습니다(Tauri). 아래 "Sound FOH" Tauri 앱과는 별개의 프로그램입니다.
+
+## 다운로드
+GitHub의 **Releases**(`https://github.com/hongh5982/SOUND-FOH/releases/latest`)에서 받습니다.
+- **Windows**: 일반 PC는 `SoundFOH-Setup-{버전}-x64.exe`, ARM PC(Snapdragon 등)는 `SoundFOH-Setup-{버전}-arm64.exe`.
+  잘 모르겠으면 설정 > 시스템 > 정보의 "시스템 종류"를 보세요("ARM 기반 프로세서"면 arm64).
+  설치 위치를 고를 수 있고, 시작 메뉴 바로가기와 바탕 화면 바로가기가 생기며, 설정 > 앱(제어판)에서 제거할 수 있습니다.
+  WebView2가 없는 오래된 Windows 10에서는 설치 중에 자동으로 함께 설치됩니다(인터넷 필요).
+- **Mac**: `SoundFOH-{버전}-universal.dmg`를 열고 SOUND FOH를 응용 프로그램 폴더로 끌어 넣습니다. Apple 칩과 Intel Mac 모두 됩니다. macOS 12 이상.
+  (`…-universal.app.tar.gz`는 자동 업데이트용 파일입니다.)
+
+### 처음 실행할 때 마이크 권한
+- **Windows**: 마이크 입력이 안 보이면 설정 > 개인 정보 및 보안 > 마이크에서 "마이크 액세스"와 "데스크톱 앱이 마이크에 액세스하도록 허용"을 켭니다.
+- **Mac**: 처음 실행할 때 "마이크에 접근하려고 합니다" 창에서 허용을 누릅니다. 거부했다면 시스템 설정 > 개인정보 보호 및 보안 > 마이크에서 SOUND FOH를 켜고 앱을 다시 실행합니다.
+
+### 서명하지 않은 빌드를 열 때
+코드 서명 인증서 없이 만든 빌드는 처음 열 때 경고가 나옵니다.
+- **Windows**: "Windows의 PC 보호" 창에서 **추가 정보** → **실행**.
+- **Mac**: 처음 열면 막힙니다. 시스템 설정 > 개인정보 보호 및 보안 > 아래쪽 **그래도 열기**를 누르고, 다시 나오는 창에서 열기를 누릅니다.
+
+### 자동 업데이트
+- 앱을 켜고 몇 초 뒤 한 번, 그리고 **도움말 > 업데이트 확인**으로 새 버전을 확인합니다. 인터넷이 없으면 조용히 넘어갑니다.
+- 새 버전을 백그라운드에서 받은 뒤 "새 버전 준비됨 — 지금 다시 시작 / 나중에"를 묻습니다. 측정 중에 갑자기 재시작되지 않습니다.
+  "나중에"를 고르면 다음에 앱을 끌 때 설치됩니다.
+- Windows(x64·ARM64)와 Mac 모두 동작합니다. 업데이트 파일은 앱 전용 서명 키로 확인하므로, Apple 개발자 서명이 없는 Mac 빌드도 자동으로 업데이트됩니다.
+- 안내 문구와 메뉴는 앱에서 고른 언어(한국어·English)를 따릅니다.
+
+### 데스크톱 앱에서 달라지는 점
+- 앱을 켤 때마다 언어 선택 화면과 기능 소개가 다시 나옵니다(브라우저에서 새 탭으로 열 때와 같음). 설정·EQ·보정 값은 그대로 남습니다.
+- CSV·WAV 저장 때 "다른 이름으로 저장" 창이 뜹니다.
+- 글꼴(IBM Plex Sans KR)이 앱에 들어 있어 인터넷이 없어도 같은 글꼴로 나옵니다. (AI 도우미는 인터넷이 필요합니다.)
+- 앱은 한 번만 실행됩니다. 다시 실행하면 이미 열린 창이 앞으로 옵니다.
+- Mac에서는 창을 닫아도 앱이 Dock에 남습니다(Dock 아이콘을 누르면 창이 다시 열림). Cmd+Q로 끝냅니다. 창을 닫으면 신호 재생과 마이크는 멈춥니다.
+
+## 웹 버전
+설치 없이 `index.html`을 **Chrome** 또는 **Edge**로 직접 열어도 됩니다(파일을 브라우저 창으로 끌어 놓기). 마이크 권한을 물으면 허용하세요.
+
+## 개발자용
+필요한 것: Node.js 22, Rust(stable). Windows는 Visual Studio C++ 빌드 도구, Mac은 Xcode 명령줄 도구.
+```
+npm ci          # 의존성 설치 (package-lock.json 버전 그대로)
+npm start       # 데스크톱 앱 실행 (개발 모드: 개발자 도구 사용 가능, 자동 업데이트 꺼짐)
+npm run dist    # 지금 OS용 설치 파일을 desktop/src-tauri/target/release/bundle/에 만듦
+```
+- 구조: `index.html`(앱 전체, 고치지 않음), `desktop/src-tauri/`(앱 본체: `src/lib.rs` 창·메뉴·권한·저장 창,
+  `src/updates.rs` 자동 업데이트, `init.js` 페이지에 더하는 글꼴·저장·언어 연결, `tauri.conf.json` 설정),
+  `scripts/prepare-desktop.js`(index.html 복사본과 글꼴을 `desktop/web/`에 준비), `scripts/desktop-release.js`(릴리스 파일 이름·latest.json),
+  `scripts/make-icons.py`(아이콘 원본), `.github/workflows/desktop-release.yml`(빌드·릴리스).
+- 아이콘: `python3 scripts/make-icons.py`(Pillow 필요)로 `desktop/src-tauri/app-icon.png`를 만들고,
+  `cd desktop && npx tauri icon src-tauri/app-icon.png`로 크기별 아이콘을 만든 뒤 `icons/`에서 32x32, 128x128, 128x128@2x, icon.icns, icon.ico, icon.png만 남깁니다.
+- **릴리스**: 버전 태그를 푸시하면 Actions가 Windows(x64·ARM64)·Mac을 빌드하고 Release를 만들어 모든 파일과 `latest.json`을 올립니다. 버전은 태그에서 가져옵니다.
+  ```
+  git tag v1.0.1
+  git push origin v1.0.1
+  ```
+  Actions 탭에서 "데스크톱 앱 빌드·릴리스"를 수동 실행하면 Release 없이 Artifacts로만 받을 수 있습니다.
+- **업데이트 서명 키(자동 업데이트에 필요, 한 번만)**: 자기 PC에서
+  ```
+  npx tauri signer generate -w ~/.tauri/soundfoh.key
+  ```
+  를 실행해 비밀번호를 정하고, 저장소 Settings > Secrets and variables > Actions에
+  - Secrets: `TAURI_SIGNING_PRIVATE_KEY`(`soundfoh.key` 파일 내용), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`(비밀번호)
+  - Variables: `TAURI_UPDATER_PUBKEY`(`soundfoh.key.pub` 파일 내용)
+
+  을 넣습니다. 키 파일과 비밀번호는 따로 백업해 두세요. 잃어버리면 이미 설치된 앱에 업데이트를 보낼 수 없습니다.
+  키가 없으면 업데이트가 꺼진 채로 빌드됩니다.
+- **코드 서명 시크릿**(모두 선택 사항):
+  - macOS (다섯 개 모두 있으면 Developer ID 서명 + 공증): `CSC_LINK`(Developer ID Application .p12, base64),
+    `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. 없으면 ad-hoc 서명.
+  - Windows: `WIN_CSC_LINK`(.pfx, base64), `WIN_CSC_KEY_PASSWORD`. 없으면 서명하지 않음.
+- 자동 업데이트는 저장소가 공개(public)여야 동작합니다.
+
+---
+
 # Sound FOH
 
 초보자를 위한 스피커 측정·자동 튜닝 프로그램 (Windows, Mac은 이식 중).

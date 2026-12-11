@@ -1,0 +1,179 @@
+name: 데스크톱 앱 빌드·릴리스
+
+# index.html as a desktop app (Tauri: the system web view, WebView2 on Windows and WebKit on macOS).
+# Builds: Windows x64 and ARM64 installers (NSIS), macOS universal .dmg (Apple chip + Intel).
+# Tag push (v1.0.0 ...): one GitHub Release with every file, plus latest.json for automatic updates.
+# Manual run: Actions artifacts only (no Release).
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rust_targets: x86_64-pc-windows-msvc
+            label: x64
+          - name: windows-arm64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            rust_targets: aarch64-pc-windows-msvc
+            label: arm64
+          - name: mac
+            os: macos-latest
+            target: universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            label: universal
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+          key: ${{ matrix.target }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The tag is the version: v1.2.3 -> 1.2.3 (only inside this build).
+      - name: Set version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: node scripts/desktop-release.js version "${GITHUB_REF_NAME#v}"
+
+      # Automatic updates need the update signing key (secret TAURI_SIGNING_PRIVATE_KEY, its password in
+      # TAURI_SIGNING_PRIVATE_KEY_PASSWORD) and its public half (repository variable TAURI_UPDATER_PUBKEY).
+      # Without them the app is built with updates off.
+      - name: Update key
+        shell: bash
+        env:
+          PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" = "true" ] && [ -n "$PUBKEY" ]; then
+            node scripts/desktop-release.js updater-key "$PUBKEY"
+            echo "Updates: on"
+          else
+            echo "Updates: off (no update signing key)"
+          fi
+
+      # Optional Windows code signing: WIN_CSC_LINK (base64 .pfx) + WIN_CSC_KEY_PASSWORD.
+      - name: Windows code signing certificate
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if (-not $env:WIN_CSC_LINK) { Write-Output "No Windows certificate: unsigned build"; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP 'cert.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WIN_CSC_LINK))
+          $pw = ConvertTo-SecureString -String $env:WIN_CSC_KEY_PASSWORD -Force -AsPlainText
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
+          Remove-Item $pfx
+          $cfg = @{ bundle = @{ windows = @{ certificateThumbprint = $cert.Thumbprint; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com' } } } | ConvertTo-Json -Depth 5 -Compress
+          node scripts/desktop-release.js config $cfg
+          Write-Output "Signing with certificate $($cert.Subject)"
+
+      # Optional macOS Developer ID signing + notarization: CSC_LINK (base64 .p12), CSC_KEY_PASSWORD, APPLE_ID,
+      # APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID. Without them: ad-hoc signing ("Open Anyway" on first open).
+      - name: macOS signing certificate
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$CSC_LINK" ] || [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "No Apple signing secrets: ad-hoc signed build"; exit 0
+          fi
+          KC="$RUNNER_TEMP/build.keychain-db"; KCPW="$(uuidgen)"
+          echo "$CSC_LINK" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          IDENTITY="$(security find-identity -v -p codesigning "$KC" | grep 'Developer ID Application' | head -1 | sed -E 's/.*"(.*)"/\1/')"
+          if [ -z "$IDENTITY" ]; then echo "::error::No Developer ID Application identity in CSC_LINK"; exit 1; fi
+          node scripts/desktop-release.js config "$(node -e 'console.log(JSON.stringify({bundle:{macOS:{signingIdentity:process.argv[1]}}}))' "$IDENTITY")"
+          {
+            echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
+            echo "APPLE_ID=$APPLE_ID"
+            echo "APPLE_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD"
+            echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+          } >> "$GITHUB_ENV"
+          echo "Signing with $IDENTITY and notarizing"
+
+      - name: Build
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then BUNDLES=nsis; else BUNDLES=app,dmg; fi
+          cd desktop
+          npx tauri build --target "${{ matrix.target }}" --bundles "$BUNDLES"
+
+      - name: Collect files
+        id: out
+        shell: bash
+        run: |
+          node scripts/desktop-release.js collect "${{ matrix.target }}" "${{ matrix.label }}" out
+          echo "version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoundFOH-${{ matrix.name }}-v${{ steps.out.outputs.version }}
+          path: out/*
+          if-no-files-found: error
+
+  # Tag builds only: one published Release with every platform's files and latest.json.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Update info (latest.json)
+        run: node scripts/desktop-release.js latest-json out "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la out
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "SOUND FOH ${GITHUB_REF_NAME#v}" --generate-notes

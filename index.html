@@ -1,0 +1,1251 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SOUND FOH</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 측정 장비처럼 차분하고 정확하게
+   IDEA: 랙에 꽂힌 오디오 분석기의 전면 패널
+   PICTURE: 화면 대부분을 차지하는 주파수·시간 그래프
+   COLOUR/TYPE: 흑연 바탕, 산호색 실시간 측정선 하나, 호박색 EQ선 / IBM Plex Sans KR
+   LAYOUT: 왼쪽 큰 그래프와 탭, 오른쪽 신호 발생기·레벨 미터 랙 */
+:root{color-scheme:dark;--bg:#0e1012;--pn:#16191c;--pn2:#1d2125;--ln:#2a2f34;--ink:#e8eaec;--mu:#b0b8bf;--acc:#ff7a59;--ok:#7bd88f;--wa:#ffcf5c;--bad:#ff5c6c;--eq:#e0ad55}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "IBM Plex Sans KR",system-ui,-apple-system,"Malgun Gothic","Apple SD Gothic Neo",sans-serif;overflow-x:clip}
+button,select,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.num,input[type=number]{font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px max(2vw,14px);border-bottom:1px solid var(--ln);background:#121417;position:sticky;top:0;z-index:6}
+@media(max-width:700px){.top{position:static}}
+.brand{font-weight:600;font-size:18px;margin-right:auto;display:flex;align-items:center;gap:10px;white-space:nowrap}
+.brand .logo{height:26px;width:auto;display:block;flex:none}
+.chip{font-size:13px;color:var(--mu);border:1px solid var(--ln);border-radius:99px;padding:3px 10px;white-space:nowrap}
+.chip.on{color:var(--ok);border-color:#2f5a3a}
+.ctl{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--mu)}
+select,input[type=number],input[type=text],input.nm{background:var(--pn2);border:1px solid var(--ln);border-radius:6px;padding:6px 10px;min-height:38px;font-size:15px;color:var(--ink)}
+input[type=number]{width:88px}
+input[type=checkbox],input[type=radio]{accent-color:var(--acc);width:18px;height:18px;vertical-align:middle}
+.btn{background:var(--pn2);border:1px solid #434a51;border-radius:7px;padding:7px 15px;min-height:40px;cursor:pointer;font-weight:500;white-space:nowrap}
+.btn:hover{border-color:#5d666f}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#1b0c07}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn.on{border-color:var(--ok);color:var(--ok)}
+.btn:disabled{opacity:.45;cursor:default}
+</style>
+<header class="top">
+  <div class="brand">
+    <img class="logo" src="data:image/png;base64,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" alt="SOUND FOH" width="819" height="186">
+    <small style="color:var(--mu);font-weight:400;font-size:13px;margin-left:4px">룸 튜닝 측정</small>
+  </div>
+  <button class="btn" id="btnTour">둘러보기</button>
+  <button class="btn" id="btnLang" aria-label="Language / 언어">English</button>
+  <span class="chip" id="engChip">오디오 꺼짐</span>
+  <button class="btn pri" id="btnAudio">오디오 켜기</button>
+  <label class="ctl">입력
+    <select id="inSrc" data-save aria-label="분석 입력">
+      <option value="mic">마이크</option>
+      <option value="loop">내부 루프백</option>
+    </select>
+  </label>
+  <label class="ctl">장치 <select id="inDev" aria-label="입력 장치"><option value="">기본 입력 장치</option></select></label>
+  <button class="btn" id="btnMic">마이크 연결</button>
+  <label class="ctl">출력 채널
+    <select id="outCh" data-save aria-label="출력 채널">
+      <option value="LR">L + R</option><option value="L">L만</option><option value="R">R만</option>
+    </select>
+  </label>
+</header>
+
+<style>
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 312px;gap:16px;padding:12px max(2vw,14px) 48px;max-width:1520px;margin:0 auto}
+@media(max-width:1020px){.wrap{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.grp{margin-left:0}}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--ln);margin-bottom:12px;overflow-x:auto}
+.tab{flex:none;background:none;border:0;border-bottom:2px solid transparent;padding:10px 16px;color:var(--mu);cursor:pointer;white-space:nowrap;min-height:46px;font-weight:500;font-size:15.5px}
+.tab[aria-selected=true]{color:var(--ink);border-color:var(--acc);font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:flex-end;margin-bottom:10px}
+.bar:not([style]){background:var(--pn);border:1px solid var(--ln);border-radius:10px;padding:12px 14px}
+.bar:not([style]):not(:has(> :not([hidden]))){display:none}
+.grp{display:flex;gap:12px;align-items:flex-end;margin-left:auto}
+.rng{display:flex;align-items:center;gap:6px}.rng i{font-style:normal;color:var(--ink);font-size:15px}
+.bar .sp{flex:1 1 0}
+label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:500;color:var(--mu)}
+label.c{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink);min-height:38px;white-space:nowrap}
+.fig{position:relative;height:clamp(300px,54vh,600px);border:1px solid var(--ln);border-radius:8px;background:#121518;overflow:hidden}
+.fig.sm{height:clamp(200px,26vh,280px)}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.tip{position:absolute;pointer-events:none;background:rgba(14,16,18,.95);border:1px solid #3a4046;border-radius:6px;padding:8px 11px;font-size:13.5px;line-height:1.55;white-space:nowrap;z-index:2;font-variant-numeric:tabular-nums}
+.note{font-size:14px;line-height:1.65;color:var(--mu);margin:10px 0 0;max-width:90ch}
+.subs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.sub{background:var(--pn2);border:1px solid var(--ln);border-radius:99px;padding:6px 15px;cursor:pointer;font-size:14.5px;min-height:38px;color:var(--mu)}
+.sub[aria-selected=true]{background:#2a1a14;border-color:var(--acc);color:var(--ink)}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--ln);text-align:left;vertical-align:middle}
+th{color:var(--mu);font-weight:600;font-size:13px;white-space:nowrap;background:var(--pn);position:sticky;top:0;z-index:1}
+td.num,th.num{text-align:right}
+.scroll{overflow-x:auto}
+.tblbox{margin-top:14px;border:1px solid var(--ln);border-radius:8px;overflow:auto;max-height:340px}
+.tblbox table input.nm{width:100%;min-width:110px}
+.tblbox input[type=number]{width:80px}
+tr.sel td{background:#221813}
+td.empty{color:var(--mu);text-align:center;padding:18px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle}
+.mini{font-size:13px;padding:5px 11px;border-radius:5px;border:1px solid var(--ln);background:var(--pn2);cursor:pointer;min-height:32px;margin:1px 2px;white-space:nowrap}
+.mini:hover{border-color:#5d666f}
+.mini.x{color:#ffb2ba}
+.acts{white-space:nowrap}
+.mute{color:var(--mu);font-size:13px;margin-right:4px}
+.trcs{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.trc{display:flex;align-items:center;gap:6px;background:var(--pn);border:1px solid var(--ln);border-radius:8px;padding:4px 6px 4px 10px}
+.trc input.nm{width:120px;min-height:30px;padding:3px 6px}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:4px 0 12px}
+.kv{background:var(--pn);border:1px solid var(--ln);border-radius:8px;padding:10px 12px}
+.kv b{display:block;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
+.kv span{font-size:13px;color:var(--mu)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--ink);margin-top:10px}
+.legend i{display:inline-block;width:18px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.help{max-width:860px}
+.help h3{font-size:15px;margin:26px 0 10px;color:var(--ink)}
+.help em{font-style:normal;color:var(--acc)}
+.help code{background:var(--pn2);border-radius:4px;padding:1px 6px;font-size:13px}
+.hlead{font-size:16px;line-height:1.6;margin:4px 0 0;padding:14px 16px;background:var(--pn);border:1px solid var(--ln);border-left:3px solid var(--acc);border-radius:8px}
+.chk{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.chk div{background:var(--pn);border:1px solid var(--ln);border-radius:8px;padding:12px 14px}
+.chk>div>b,.steps>li>b{display:block;font-size:14px;margin-bottom:3px}
+.chk span b,.steps span b{color:var(--ink)}
+.chk span,.steps span{font-size:13.5px;color:#c7ccd1;line-height:1.55}
+.steps{list-style:none;counter-reset:st;padding:0;margin:0;display:grid;gap:8px}
+.steps li{counter-increment:st;position:relative;background:var(--pn);border:1px solid var(--ln);border-radius:8px;padding:11px 14px 11px 54px}
+.steps li::before{content:counter(st);position:absolute;left:14px;top:12px;width:26px;height:26px;border-radius:50%;background:#2a1a14;border:1px solid var(--acc);color:var(--acc);font-weight:600;font-size:13px;display:grid;place-items:center}
+.help th{width:120px;color:var(--ink);font-size:13.5px}
+.tips{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.tips li{font-size:13.5px;color:#c7ccd1;padding:8px 12px;border-bottom:1px solid var(--ln)}
+.tips b{color:var(--ink);margin-right:8px}
+.help td{font-size:13.5px;line-height:1.55}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack td{border:0;padding:3px 8px}.stack td:first-child{font-weight:600}}
+kbd{background:var(--pn2);border:1px solid #434a51;border-radius:4px;padding:0 7px;font-size:13px;color:var(--ink)}
+</style>
+<div class="wrap">
+<main>
+  <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" data-v="rta" aria-selected="true">실시간 분석</button>
+    <button class="tab" role="tab" data-v="sw" aria-selected="false">스윕 측정</button>
+    <button class="tab" role="tab" data-v="eq" aria-selected="false">EQ</button>
+    <button class="tab" role="tab" data-v="room" aria-selected="false">룸 모드</button>
+    <button class="tab" role="tab" data-v="help" aria-selected="false">사용 방법</button>
+  </nav>
+
+  <!-- 실시간 분석 -->
+  <section id="v-rta" class="view">
+    <div class="bar">
+      <label class="f">FFT 크기
+        <select id="fftSize" data-save>
+          <option value="4096">4096</option><option value="8192">8192</option><option value="16384" selected>16384</option><option value="32768">32768</option>
+        </select></label>
+      <label class="f">평균
+        <select id="rtaAvg" data-save>
+          <option value="none">없음</option><option value="fast" selected>빠름</option><option value="slow">느림</option><option value="inf">무한 누적</option>
+        </select></label>
+      <label class="f">스무딩
+        <select id="rtaSm" data-save>
+          <option value="48">1/48 옥타브</option><option value="24">1/24 옥타브</option><option value="12">1/12 옥타브</option><option value="6" selected>1/6 옥타브</option><option value="3">1/3 옥타브</option><option value="1">1/1 옥타브</option>
+        </select></label>
+      <label class="f">표시
+        <select id="rtaDisp" data-save><option value="line">곡선</option><option value="bars">1/3 옥타브 막대</option></select></label>
+      <label class="f">세로 범위 (dB)
+        <span class="rng"><input type="number" id="rtaY0" value="20" data-save aria-label="아래"><i>~</i><input type="number" id="rtaY1" value="110" data-save aria-label="위"></span></label>
+      <label class="c"><input type="checkbox" id="rtaTilt" checked data-save>핑크 보정 (+3 dB/oct)</label>
+      <label class="c"><input type="checkbox" id="rtaPeak" data-save>피크 홀드</label>
+      <span class="sp"></span>
+      <button class="btn" id="btnRtaAuto">자동 범위</button>
+      <button class="btn" id="btnPause">일시정지</button>
+      <button class="btn" id="btnReset">평균·피크 초기화</button>
+      <button class="btn pri" id="btnCap">캡처</button>
+    </div>
+    <div class="fig" id="figRta"><canvas id="cvRta"></canvas></div>
+    <div class="trcs" id="traceList"></div>
+    <p class="note">핑크 노이즈를 재생하고 곡선 표시에서 핑크 보정을 켜면, 평탄한 시스템은 평평한 선으로 보입니다. 1/3 옥타브 막대는 대역 합산이라 보정 없이 평평하게 보입니다.<br>단축키: <kbd>Space</kbd> 신호 재생·정지, <kbd>F</kbd> 캡처, <kbd>P</kbd> 일시정지.</p>
+
+  </section>
+
+  <!-- 스윕 측정 -->
+  <section id="v-sw" class="view" hidden>
+    <div class="bar">
+      <label class="f">스윕 길이
+        <select id="swT" data-save><option value="1">1 s</option><option value="2">2 s</option><option value="4" selected>4 s</option><option value="8">8 s</option></select></label>
+      <label class="f">레벨 (dBFS 피크)<input type="number" id="swLvl" value="-12" min="-60" max="0" step="1" data-save></label>
+      <label class="f">시작 (Hz)<input type="number" id="swF1" value="10" min="5" max="1000" data-save></label>
+      <label class="f">끝 (Hz)<input type="number" id="swF2" value="22000" min="1000" max="24000" data-save></label>
+      <button class="btn pri" id="btnSweep">측정 시작</button>
+      <span class="num" id="swProg" style="color:var(--wa);font-size:13px;min-height:38px;display:flex;align-items:center"></span>
+      <span class="sp"></span>
+      <label class="btn" style="display:inline-flex;align-items:center">IR 파일 불러오기<input type="file" id="irFile" accept=".wav,audio/*" hidden></label>
+    </div>
+    <div class="subs" role="tablist">
+      <button class="sub" data-s="fr" aria-selected="true">주파수 응답</button>
+      <button class="sub" data-s="ph" aria-selected="false">위상</button>
+      <button class="sub" data-s="ir" aria-selected="false">임펄스 응답</button>
+      <button class="sub" data-s="etc" aria-selected="false">ETC</button>
+      <button class="sub" data-s="cs" aria-selected="false">감쇠 슬라이스</button>
+      <button class="sub" data-s="rt" aria-selected="false">RT60</button>
+    </div>
+    <div class="bar">
+      <label class="f" data-for="fr ph">IR 창 길이
+        <select id="swWin" data-save>
+          <option value="1000">1000 ms (방 전체)</option><option value="500" selected>500 ms</option><option value="300">300 ms</option><option value="100">100 ms</option><option value="50">50 ms</option><option value="20">20 ms</option><option value="5">5 ms (스피커 직접음)</option>
+        </select></label>
+      <label class="f" data-for="fr ph cs">스무딩
+        <select id="swSm" data-save>
+          <option value="48">1/48 옥타브</option><option value="24">1/24 옥타브</option><option value="12" selected>1/12 옥타브</option><option value="6">1/6 옥타브</option><option value="3">1/3 옥타브</option>
+        </select></label>
+      <label class="f" data-for="ir etc">시간 범위
+        <select id="swRange" data-save>
+          <option value="20">-5 ~ 20 ms</option><option value="50">-5 ~ 50 ms</option><option value="100" selected>-5 ~ 100 ms</option><option value="300">-5 ~ 300 ms</option><option value="1000">-5 ~ 1000 ms</option>
+        </select></label>
+      <label class="f" data-for="fr cs">세로 범위 (dB)
+        <span class="rng"><input type="number" id="swY0" value="40" data-save aria-label="아래"><i>~</i><input type="number" id="swY1" value="110" data-save aria-label="위"></span></label>
+      <button class="btn" id="btnSwAuto" data-for="fr cs">자동 범위</button>
+    </div>
+    <div class="fig" id="figSw"><canvas id="cvSw"></canvas></div>
+    <div id="rtBox" class="tblbox" hidden></div>
+    <div class="bar" style="margin-top:14px;margin-bottom:0">
+      <strong style="font-size:14px">측정 목록</strong>
+      <span class="note" style="margin:0">표시: 그래프에 겹쳐 보기 · 분석: 임펄스·ETC·감쇠·RT60 대상</span>
+      <span class="sp"></span>
+      <button class="btn" id="btnAvgMeas">표시한 측정 평균</button>
+    </div>
+    <div class="tblbox scroll">
+      <table>
+        <thead><tr><th></th><th data-en="Show">표시</th><th>분석</th><th>이름</th><th>시각</th><th>내보내기·관리</th></tr></thead>
+        <tbody id="measRows"></tbody>
+      </table>
+    </div>
+    <p class="note">긴 창(300 ms 이상)은 방이 포함된 청취 응답, 짧은 창(5~20 ms)은 반사가 오기 전 스피커 자체의 응답입니다. 위상은 임펄스 피크 시점을 기준으로 지연을 뺀 값입니다.</p>
+  </section>
+
+  <!-- EQ -->
+  <section id="v-eq" class="view" hidden>
+    <div class="bar">
+      <label class="f">EQ 대상 측정<select id="eqSrc" style="min-width:170px;max-width:230px"></select></label>
+      <label class="f">목표 곡선
+        <select id="tPreset" data-save>
+          <option value="flat">평탄</option><option value="tilt">완만한 하향 (-0.8 dB/oct)</option><option value="house">하향 + 저역 +4 dB</option><option value="custom">사용자 지정</option>
+        </select></label>
+      <label class="f">기울기 (dB/oct)<input type="number" id="tTilt" value="0" step="0.1" data-save></label>
+      <label class="f">저역 셸프 (dB)<input type="number" id="tBass" value="0" step="0.5" data-save></label>
+      <label class="f">목표 레벨 조정 (dB)<input type="number" id="tOff" value="0" step="0.5" data-save></label>
+      <div class="grp">
+      <label class="f">세로 범위 (dB)
+        <span class="rng"><input type="number" id="eqY0" value="40" data-save aria-label="아래"><i>~</i><input type="number" id="eqY1" value="110" data-save aria-label="위"></span></label>
+      <button class="btn" id="btnEqAuto">자동 범위</button>
+      </div>
+    </div>
+    <div class="bar">
+      <label class="f">자동 EQ 범위 (Hz)
+        <span class="rng"><input type="number" id="aeF0" value="20" data-save aria-label="시작"><i>~</i><input type="number" id="aeF1" value="300" data-save aria-label="끝"></span></label>
+      <label class="f">최대 밴드 수<input type="number" id="aeN" value="6" min="1" max="12" data-save></label>
+      <label class="f">최대 컷 (dB)<input type="number" id="aeMax" value="12" min="1" max="24" data-save></label>
+      <button class="btn pri" id="btnAuto">자동 EQ (피크 컷만)</button>
+      <span class="sp"></span>
+      <label class="c"><input type="checkbox" id="eqPreAuto" checked data-save>프리앰프 자동</label>
+      <label class="f">프리앰프 (dB)<input type="number" id="eqPre" value="0" step="0.1" data-save></label>
+    </div>
+    <div class="fig" id="figEq"><canvas id="cvEq"></canvas></div>
+    <div class="legend">
+      <span><i style="background:#4fc3f7"></i>측정</span><span><i style="background:#ff7a59"></i>EQ 적용 예측</span><span><i style="background:#e8eaec;opacity:.7"></i>목표 곡선</span><span><i style="background:#e0ad55"></i>EQ 곡선 (오른쪽 축)</span>
+    </div>
+    <div class="bar" style="margin-top:14px;margin-bottom:0">
+      <strong style="font-size:14px">필터 밴드</strong>
+      <span class="note" style="margin:0">그래프의 점을 끌어 주파수·게인을, 휠로 Q를 바꿉니다.</span>
+      <span class="sp"></span>
+      <button class="btn" id="btnAddBand">밴드 추가</button>
+      <button class="btn" id="btnClearEQ">모두 지우기</button>
+    </div>
+    <div class="tblbox scroll">
+      <table>
+        <thead><tr><th>#</th><th>사용</th><th>유형</th><th>주파수 (Hz)</th><th>게인 (dB)</th><th>Q</th><th></th></tr></thead>
+        <tbody id="bandRows"></tbody>
+      </table>
+    </div>
+    <p class="note" id="preShow"></p>
+    <p class="note">자동 EQ는 목표 곡선보다 높은 피크만 깎습니다. 딥은 위상 상쇄 때문에 생기는 경우가 많아 부스트하지 않습니다. 오른쪽 패널의 <b>출력에 EQ 적용</b>을 켜면 핑크 노이즈와 스윕에 이 EQ가 걸려, 다시 측정해 결과를 확인할 수 있습니다.</p>
+  </section>
+
+  <!-- 룸 모드 -->
+  <section id="v-room" class="view" hidden>
+    <div class="bar">
+      <label class="f">길이 L (m)<input type="number" id="rL" value="5.0" step="0.01" min="1" data-save></label>
+      <label class="f">폭 W (m)<input type="number" id="rW" value="3.8" step="0.01" min="1" data-save></label>
+      <label class="f">높이 H (m)<input type="number" id="rH" value="2.4" step="0.01" min="1" data-save></label>
+      <label class="f">온도 (°C)<input type="number" id="rTemp" value="20" step="1" data-save></label>
+      <label class="f">RT60 (s)<input type="number" id="rRT" value="0.4" step="0.05" min="0.05" data-save></label>
+      <label class="f">스피커–앞벽 (m)<input type="number" id="rD" value="0.6" step="0.01" min="0" data-save></label>
+      <label class="f">최대 주파수 (Hz)<input type="number" id="rFmax" value="200" step="10" min="40" max="500" data-save></label>
+      <label class="c"><input type="checkbox" id="showModes" data-save>주파수 그래프에 축 모드 표시</label>
+    </div>
+    <div class="cards" id="roomCards"></div>
+    <div class="fig sm" id="figRoom"><canvas id="cvRoom"></canvas></div>
+    <div class="legend">
+      <span><i style="background:#ff7a59"></i>축 모드 (가장 강함)</span><span><i style="background:#4fc3f7"></i>접선 모드</span><span><i style="background:#8b96a0"></i>경사 모드</span><span><i style="background:#ffcf5c"></i>슈뢰더 주파수</span>
+    </div>
+    <div class="tblbox scroll">
+      <table>
+        <thead><tr><th class="num">주파수 (Hz)</th><th>유형</th><th>차수 (L, W, H)</th><th>파장 (m)</th><th>참고</th></tr></thead>
+        <tbody id="modeRows"></tbody>
+      </table>
+    </div>
+    <p class="note">모드 주파수 = c/2 × √((nL/L)² + (nW/W)² + (nH/H)²), 음속 c = 331.3 + 0.606 × 온도. 슈뢰더 주파수 = 2000 × √(RT60 / 부피). 앞벽 간섭(SBIR) 딥 = c / (4 × 스피커–앞벽 거리).</p>
+  </section>
+
+  <!-- 사용 방법 -->
+  <section id="v-help" class="view help" hidden>
+    <p class="hlead">측정은 <b>준비 → 측정 → 고치기 → EQ → 확인</b> 순서로 진행합니다. 배치와 흡음을 먼저 고치고, EQ는 마지막에 남은 피크만 다듬습니다.</p>
+
+    <h3>시작 전 체크</h3>
+    <div class="chk">
+      <div><b>브라우저</b><span>Chrome 또는 Edge로 이 파일을 열고 마이크 권한을 허용합니다.</span></div>
+      <div><b>마이크</b><span>측정용 무지향성 마이크를 귀 높이에 고정합니다. 교정 파일이 있으면 오른쪽에서 불러옵니다.</span></div>
+      <div><b>볼륨</b><span>앰프 볼륨은 낮게 시작합니다. 큰 스윕·사인파는 트위터를 손상시킬 수 있습니다.</span></div>
+    </div>
+
+    <h3>측정 순서</h3>
+    <ol class="steps">
+      <li><b>방 확인</b><span><em>룸 모드</em> 탭에 방 치수를 넣고 문제 주파수 후보를 봅니다.</span></li>
+      <li><b>연결과 레벨</b><span><em>오디오 켜기 → 마이크 연결</em> 후 핑크 노이즈를 틀어 입력 레벨을 -30 ~ -10 dBFS로 맞춥니다.</span></li>
+      <li><b>스윕 측정</b><span><em>스윕 측정</em> 탭에서 L·R을 각각 잽니다. 청취 위치 주변 여러 곳을 재고 <em>표시한 측정 평균</em>을 만듭니다.</span></li>
+      <li><b>문제 찾기</b><span>주파수 응답에서 피크·딥, <em>감쇠 슬라이스·RT60</em>에서 긴 여운, <em>ETC</em>에서 강한 초기 반사를 찾습니다.</span></li>
+      <li><b>배치·흡음 수정</b><span>스피커·청취 위치와 흡음재를 먼저 고치고 다시 측정합니다.</span></li>
+      <li><b>EQ</b><span><em>EQ</em> 탭에서 대상 측정을 고르고 <em>자동 EQ</em>로 피크를 깎습니다. <em>출력에 EQ 적용</em> 후 다시 측정해 확인합니다.</span></li>
+    </ol>
+
+    <h3>탭별 한 줄 요약</h3>
+    <div class="tblbox scroll" style="max-height:none">
+      <table>
+        <tbody>
+          <tr><th>실시간 분석</th><td>지금 들어오는 소리의 주파수 분포. 핑크 노이즈와 함께 씁니다.</td></tr>
+          <tr><th>스윕 측정</th><td>정밀 측정. 주파수 응답·위상·임펄스·ETC·감쇠·RT60을 봅니다.</td></tr>
+          <tr><th>EQ</th><td>측정 곡선과 목표 곡선을 비교해 필터를 만듭니다.</td></tr>
+          <tr><th>룸 모드</th><td>방 치수로 저음 문제 주파수와 청취 위치를 계산합니다.</td></tr>
+          <tr><th>오른쪽 패널</th><td>신호 발생기, SPL 미터와 교정, 입력 레벨, 마이크 교정 파일.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>알아 둘 점</h3>
+    <ul class="tips">
+      <li><b>마이크가 안 될 때</b> 파일이 있는 폴더에서 <code>python -m http.server</code> 실행 후 <code>localhost:8000</code>으로 엽니다.</li>
+      <li><b>SPL 교정</b> 기준 소음계 값을 넣고 <em>현재 값으로 교정</em>. 소음계와 같은 가중치(C 권장)를 고릅니다.</li>
+      <li><b>마이크 없이 시험</b> 입력을 <em>내부 루프백</em>으로 바꾸면 EQ 곡선과 측정 과정을 확인할 수 있습니다.</li>
+      <li><b>기능 소개</b> 사이트를 열 때마다 첫 화면 소개가 나오고, 스윕 측정·EQ·룸 모드 탭은 처음 누를 때 소개가 나옵니다. 상단의 <em>둘러보기</em>로 지금 탭의 소개를 언제든 다시 봅니다.</li>
+      <li><b>언어</b> 상단의 <em>English</em> 버튼으로 영어로 바꿀 수 있습니다.</li>
+      <li><b>AI 도우미</b> 오른쪽 아래 <em>AI 도우미</em> 버튼을 누르면 분리된 채팅 창이 열립니다. 현재 측정값을 보고 해석·EQ·배치를 조언하며, 창 제목줄을 끌어 옮길 수 있습니다.</li>
+      <li><b>단축키</b> <kbd>Space</kbd> 신호 재생·정지 · <kbd>F</kbd> 캡처 · <kbd>P</kbd> 일시정지</li>
+    </ul>
+  </section>
+</main>
+
+<style>
+aside .card{background:var(--pn);border:1px solid var(--ln);border-radius:10px;padding:16px;margin-bottom:12px}
+aside h3{margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--ln);font-size:15px;font-weight:600;color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:8px}
+.row>*{flex:1 1 auto}
+.gen-btn{width:100%;min-height:46px;font-size:16px}
+.lvl{display:flex;align-items:center;gap:10px}
+.lvl input[type=range]{flex:1;accent-color:var(--acc);height:28px}
+.lvl output{min-width:90px;text-align:right;font-variant-numeric:tabular-nums;font-size:15px;font-weight:600}
+.spl{font-size:54px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.spl small{font-size:15px;color:var(--mu);font-weight:500;margin-left:6px}
+.sub3{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0}
+.sub3 div{background:var(--pn2);border-radius:6px;padding:6px 9px}
+.sub3 span{display:block;font-size:12.5px;color:var(--mu)}
+.sub3 b{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.seg{display:flex;border:1px solid var(--ln);border-radius:7px;overflow:hidden}
+.seg button{flex:1;background:var(--pn2);border:0;padding:6px 0;min-height:38px;font-size:14px;cursor:pointer;color:var(--mu)}
+.seg button[aria-pressed=true]{background:#3a2218;color:var(--ink);font-weight:600}
+.meter{height:12px;background:#0b0d0f;border-radius:6px;overflow:hidden;border:1px solid var(--ln);margin:6px 0}
+.meter i{display:block;height:100%;width:0;background:var(--ok);transition:width .08s}
+.clip{font-size:13px;padding:1px 8px;border-radius:4px;color:var(--mu);border:1px solid var(--ln)}
+.clip.on{background:var(--bad);color:#fff;border-color:var(--bad)}
+.small{font-size:13px;line-height:1.55;color:var(--mu)}
+.msg{position:fixed;left:50%;bottom:18px;transform:translate(-50%,16px);opacity:0;background:#20252a;border:1px solid var(--ln);padding:10px 16px;border-radius:8px;max-width:min(680px,92vw);transition:.25s;z-index:20;pointer-events:none;font-size:14px}
+.msg.show{opacity:1;transform:translate(-50%,0)}
+.msg.bad{border-color:var(--bad)}
+</style>
+<aside>
+  <div class="card" id="cardGen">
+    <h3>신호 발생기</h3>
+    <div class="row">
+      <label class="f">신호
+        <select id="genType" data-save>
+          <option value="pink">핑크 노이즈</option><option value="white">화이트 노이즈</option><option value="band">옥타브 밴드 핑크 노이즈</option><option value="sine">사인파</option>
+        </select></label>
+      <label class="f" id="genFreqBox" hidden>주파수 (Hz)<input type="number" id="genFreq" value="1000" min="10" max="22000" data-save></label>
+      <label class="f" id="genBandBox" hidden>중심 주파수
+        <select id="genBand" data-save>
+          <option>31.5</option><option>63</option><option>125</option><option>250</option><option selected>500</option><option>1000</option><option>2000</option><option>4000</option><option>8000</option><option>16000</option>
+        </select></label>
+    </div>
+    <div class="lvl">
+      <input type="range" id="genLvl" min="-60" max="0" step="1" value="-20" data-save aria-label="출력 레벨">
+      <output id="genLvlV" class="num">-20 dBFS</output>
+    </div>
+    <p class="small" style="margin:2px 0 10px">노이즈는 RMS, 사인파는 피크 기준 레벨입니다.</p>
+    <button class="btn pri gen-btn" id="btnGen">재생</button>
+    <label class="c" style="margin-top:8px"><input type="checkbox" id="eqOut" data-save>출력에 EQ 적용</label>
+    <label class="c"><input type="checkbox" id="muteLoop" checked data-save>루프백일 때 스피커 출력 끄기</label>
+  </div>
+
+  <div class="card" id="cardSpl">
+    <h3>SPL 미터</h3>
+    <div class="spl"><span id="splV">—</span><small id="splU">dB(C)</small></div>
+    <div class="sub3">
+      <div><span>Leq</span><b id="leqV">—</b></div>
+      <div><span>최대 (Fast)</span><b id="maxV">—</b></div>
+    </div>
+    <div class="row">
+      <div class="seg" id="splW" role="group" aria-label="가중치"><button data-v="A" aria-pressed="false">A</button><button data-v="C" aria-pressed="true">C</button><button data-v="Z" aria-pressed="false">Z</button></div>
+      <div class="seg" id="splT" role="group" aria-label="시간 가중"><button data-v="F" aria-pressed="false">Fast</button><button data-v="S" aria-pressed="true">Slow</button></div>
+    </div>
+    <button class="btn" id="btnSplReset" style="width:100%">Leq·최대 초기화</button>
+    <div class="row" style="margin-top:10px">
+      <label class="f">교정 오프셋 (dB)<input type="number" id="calOff" value="100" step="0.1"></label>
+      <label class="f">기준 SPL (dB)<input type="number" id="calKnown" value="85" step="0.1"></label>
+    </div>
+    <button class="btn" id="btnCal" style="width:100%">현재 값으로 교정</button>
+    <p class="small" style="margin:8px 0 0">교정 오프셋은 SPL 미터, 실시간 분석, 스윕 측정 그래프에 함께 적용됩니다.</p>
+  </div>
+
+  <div class="card" id="cardIn">
+    <h3>입력 레벨</h3>
+    <div class="meter"><i id="inBar"></i></div>
+    <div style="display:flex;justify-content:space-between;align-items:center"><span class="num" id="inPk">—</span><span class="clip" id="clip">클리핑</span></div>
+  </div>
+
+  <div class="card" id="cardMic">
+    <h3>마이크 교정 파일</h3>
+    <label class="btn" style="display:flex;justify-content:center;align-items:center">교정 파일 불러오기 (.txt, .cal)<input type="file" id="calFile" accept=".txt,.cal,.frd,.csv,text/plain" hidden></label>
+    <p class="small" id="calStat" style="margin:8px 0 0">교정 파일 없음</p>
+    <button class="btn" id="btnCalClear" style="width:100%;margin-top:8px" hidden>교정 파일 해제</button>
+  </div>
+</aside>
+</div>
+<template id="helpEN">
+    <p class="hlead">Work in this order: <b>prepare → measure → fix → EQ → verify</b>. Fix placement and acoustic treatment first, and use EQ last to trim the peaks that remain.</p>
+
+    <h3>Before you start</h3>
+    <div class="chk">
+      <div><b>Browser</b><span>Open this file in Chrome or Edge and allow microphone access.</span></div>
+      <div><b>Microphone</b><span>Fix an omnidirectional measurement mic at ear height. Load its calibration file in the right panel if you have one.</span></div>
+      <div><b>Volume</b><span>Start with the amplifier volume low. Loud sweeps and sine tones can damage tweeters.</span></div>
+    </div>
+
+    <h3>Measurement steps</h3>
+    <ol class="steps">
+      <li><b>Check the room</b><span>Enter the room dimensions in the <em>Room modes</em> tab and note the problem frequencies.</span></li>
+      <li><b>Connect and set levels</b><span><em>Start audio → Connect mic</em>, then play pink noise and set the input level to -30 to -10 dBFS.</span></li>
+      <li><b>Sweep</b><span>Measure L and R separately in the <em>Sweep</em> tab. Measure several spots around the listening position and create an <em>average of shown measurements</em>.</span></li>
+      <li><b>Find problems</b><span>Look for peaks and dips in the frequency response, long ringing in <em>decay slices and RT60</em>, and strong early reflections in the <em>ETC</em>.</span></li>
+      <li><b>Fix placement and treatment</b><span>Adjust speaker and listening positions and treatment first, then measure again.</span></li>
+      <li><b>EQ</b><span>In the <em>EQ</em> tab, pick the target measurement and cut peaks with <em>Auto EQ</em>. Turn on <em>Apply EQ to output</em> and measure again to verify.</span></li>
+    </ol>
+
+    <h3>Tabs at a glance</h3>
+    <div class="tblbox scroll" style="max-height:none">
+      <table>
+        <tbody>
+          <tr><th>Live analysis</th><td>Frequency content of the incoming sound. Use it with pink noise.</td></tr>
+          <tr><th>Sweep</th><td>Precise measurement: frequency response, phase, impulse, ETC, decay and RT60.</td></tr>
+          <tr><th>EQ</th><td>Compare the measured and target curves and build filters.</td></tr>
+          <tr><th>Room modes</th><td>Bass problem frequencies and listening position from the room dimensions.</td></tr>
+          <tr><th>Right panel</th><td>Signal generator, SPL meter and calibration, input level, mic calibration file.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Good to know</h3>
+    <ul class="tips">
+      <li><b>Mic not working</b> Run <code>python -m http.server</code> in the file's folder and open <code>localhost:8000</code>.</li>
+      <li><b>SPL calibration</b> Enter the reference meter reading and press <em>Calibrate to current</em>. Use the same weighting as the meter (C recommended).</li>
+      <li><b>Testing without a mic</b> Set Input to <em>Internal loopback</em> to check EQ curves and the measurement flow.</li>
+      <li><b>Feature tours</b> The main tour plays each time you open the site, and the Sweep, EQ and Room modes tabs show their tour the first time you open them. Press <em>Tour</em> at the top to replay the tour for the current tab at any time.</li>
+      <li><b>Language</b> Switch to Korean with the <em>한국어</em> button at the top.</li>
+      <li><b>AI assistant</b> Press the <em>AI assistant</em> button at the bottom right to open a separate chat window. It reads your current measurements and advises on interpretation, EQ and placement; drag its title bar to move it.</li>
+      <li><b>Shortcuts</b> <kbd>Space</kbd> play/stop signal · <kbd>F</kbd> capture · <kbd>P</kbd> pause</li>
+    </ul>
+</template>
+<style>
+#langGate{position:fixed;inset:0;z-index:60;background:radial-gradient(1200px 600px at 50% 30%,#1a1f24,var(--bg));display:grid;place-items:center;padding:24px}
+.lg-box{width:min(460px,100%);text-align:center}
+.lg-logo{display:block;width:min(330px,78vw);height:auto;margin:0 auto 14px}
+.lg-box h1{margin:0;font-size:clamp(30px,6vw,40px);line-height:1.1;letter-spacing:.02em}
+.lg-box .lg-sub{margin:8px 0 30px;color:var(--mu);font-size:15px}
+.lg-q{font-size:16px;margin:0 0 14px;line-height:1.6}
+.lg-btns{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.lg-btn{min-height:76px;border-radius:12px;border:1px solid #434a51;background:var(--pn);color:var(--ink);cursor:pointer;font-size:19px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.lg-btn small{font-size:13px;font-weight:400;color:var(--mu)}
+.lg-btn:hover,.lg-btn.sug{border-color:var(--acc)}
+.lg-btn.sug{background:#2a1a14}
+.lg-note{margin-top:18px;font-size:13px;color:var(--mu)}
+</style>
+<div id="langGate" hidden role="dialog" aria-modal="true" aria-labelledby="lgQ">
+  <div class="lg-box">
+    <h1><img class="lg-logo" alt="SOUND FOH" width="819" height="186"></h1>
+    <p class="lg-sub">룸 튜닝 측정 · Room tuning analyzer</p>
+    <p class="lg-q" id="lgQ">사용할 언어를 선택하세요<br>Choose your language</p>
+    <div class="lg-btns">
+      <button class="lg-btn" data-lang="ko">한국어<small>Korean</small></button>
+      <button class="lg-btn" data-lang="en">English<small>영어</small></button>
+    </div>
+    <p class="lg-note">나중에 상단 버튼으로 바꿀 수 있습니다 · You can change this later at the top.</p>
+  </div>
+</div>
+<style>
+#tour{position:fixed;inset:0;z-index:50}
+.tour-block{position:absolute;inset:0}
+.tour-hole{position:fixed;border-radius:10px;box-shadow:0 0 0 2px var(--acc),0 0 0 9999px rgba(4,6,8,.74);pointer-events:none;transition:left .28s ease,top .28s ease,width .28s ease,height .28s ease}
+.tour-hole.c{box-shadow:0 0 0 9999px rgba(4,6,8,.74)}
+.tour-card{position:fixed;width:min(380px,calc(100vw - 24px));background:#1c2024;border:1px solid var(--acc);border-radius:12px;padding:16px 18px 14px;box-shadow:0 14px 44px rgba(0,0,0,.55);transition:left .28s ease,top .28s ease}
+.tour-arr{position:absolute;width:18px;height:18px;background:#1c2024;border:1px solid var(--acc);transform:rotate(45deg)}
+.tour-arr.up{top:-10px;border-right:0;border-bottom:0}
+.tour-arr.dn{bottom:-10px;border-left:0;border-top:0}
+.tour-n{font-size:13px;color:var(--acc);font-weight:600;margin-bottom:4px;font-variant-numeric:tabular-nums}
+.tour-card h3{margin:0 0 6px;font-size:18px;line-height:1.35}
+.tour-card p{margin:0 0 14px;font-size:14.5px;line-height:1.65;color:#d6dbdf}
+.tour-btns{display:flex;gap:8px;align-items:center}
+.tour-btns span{flex:1}
+.tour-skip{background:none;border:0;color:var(--mu);cursor:pointer;padding:8px 4px;min-height:40px;font-size:14px;text-decoration:underline;text-underline-offset:3px}
+</style>
+<div id="tour" hidden role="dialog" aria-modal="true" aria-labelledby="tourT" aria-describedby="tourB">
+  <div class="tour-block"></div>
+  <div class="tour-hole"></div>
+  <div class="tour-card">
+    <i class="tour-arr" aria-hidden="true"></i>
+    <div class="tour-n" id="tourN"></div>
+    <h3 id="tourT"></h3>
+    <p id="tourB"></p>
+    <div class="tour-btns"><button class="tour-skip" id="tourSkip">건너뛰기</button><span></span><button class="btn" id="tourPrev">이전</button><button class="btn pri" id="tourNext">다음</button></div>
+  </div>
+</div>
+<style>
+.aiFab{position:fixed;right:18px;bottom:18px;z-index:30;min-height:48px;padding:0 18px 0 14px;border-radius:99px;border:1px solid var(--acc);background:#2a1a14;color:var(--ink);display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.aiFab:hover{filter:brightness(1.15)}
+.aiFab[aria-expanded=true]{background:var(--acc);color:#1b0c07}
+.aiWin{position:fixed;left:0;top:0;z-index:31;width:min(410px,calc(100vw - 24px));height:min(600px,calc(100vh - 110px));min-width:300px;min-height:360px;max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);display:flex;flex-direction:column;background:var(--pn);border:1px solid #434a51;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.6);overflow:hidden;resize:both}
+.aiHd{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--ln);background:#121417;cursor:grab;touch-action:none;user-select:none}
+.aiHd:active{cursor:grabbing}
+.aiHd b{font-size:15px}
+.aiHd .grow{flex:1}
+.aiX{background:none;border:1px solid var(--ln);border-radius:6px;color:var(--mu);padding:3px 10px;min-height:30px;font-size:13px;cursor:pointer}
+.aiX:hover{color:var(--ink);border-color:#5d666f}
+.aiLog{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.aiMsg{max-width:92%;padding:9px 12px;border-radius:10px;font-size:14.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--ln)}
+.aiMsg.me{align-self:flex-end;background:#2a1a14;border-color:#5a3a2c}
+.aiMsg.ai{align-self:flex-start;background:var(--pn2)}
+.aiMsg.wait{align-self:flex-start;background:var(--pn2);color:var(--mu)}
+.aiMsg.hint{align-self:stretch;max-width:100%;background:none;border-style:dashed;color:var(--mu)}
+.aiMsg.err{align-self:stretch;max-width:100%;border-color:var(--bad);color:#ffb2ba}
+.aiChips{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 8px}
+.aiChip{background:var(--pn2);border:1px solid var(--ln);border-radius:99px;padding:4px 12px;min-height:32px;font-size:13.5px;color:var(--ink);cursor:pointer}
+.aiChip:hover{border-color:var(--acc)}
+label.c.aiInc{padding:0 12px;min-height:30px;font-size:13px;color:var(--mu)}
+.aiForm{display:flex;gap:8px;padding:8px 12px 6px;align-items:flex-end}
+.aiForm textarea{flex:1;resize:none;background:var(--pn2);border:1px solid var(--ln);border-radius:8px;padding:8px 10px;min-height:46px;max-height:120px;line-height:1.5}
+.aiNote{margin:0;padding:0 12px 10px}
+@media(max-width:600px){.aiWin{left:8px!important;right:8px;top:auto!important;bottom:76px;width:auto;max-width:none;height:min(72vh,560px);min-width:0;resize:none}.aiHd{cursor:default}}
+</style>
+<button class="aiFab" id="aiFab" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="aiWin"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" fill="currentColor"/></svg><span id="aiFabT">AI 도우미</span></button>
+<section class="aiWin" id="aiWin" role="dialog" aria-labelledby="aiWinT" hidden>
+  <div class="aiHd" id="aiHd"><b id="aiWinT">AI 도우미</b><span class="grow"></span><button class="aiX" id="aiClear" type="button">대화 지우기</button><button class="aiX" id="aiMin" type="button" aria-label="닫기">✕</button></div>
+  <div class="aiLog" id="aiLog" aria-live="polite"></div>
+  <div class="aiChips" id="aiChips">
+    <button class="aiChip" type="button" data-k="explain">현재 측정 해석</button>
+    <button class="aiChip" type="button" data-k="problems">문제 주파수 찾기</button>
+    <button class="aiChip" type="button" data-k="eq">EQ 제안</button>
+    <button class="aiChip" type="button" data-k="room">룸·배치 조언</button>
+  </div>
+  <label class="c aiInc"><input type="checkbox" id="aiInc" checked><span id="aiIncT">현재 측정값 함께 보내기</span></label>
+  <form class="aiForm" id="aiForm"><textarea id="aiQ" rows="2" maxlength="500" placeholder="측정 결과나 룸 튜닝에 대해 질문하세요" aria-label="AI 질문"></textarea><button class="btn pri" id="aiSend" type="submit">보내기</button></form>
+  <p class="small aiNote" id="aiNote"></p>
+</section>
+<div class="msg" id="msg" role="status" aria-live="polite"></div>
+
+<script id="dsp">
+/* ---------- 순수 DSP 함수 (DOM 없음) ---------- */
+var DSP=(function(){
+const GN=48,F0=10,GF=[];for(let i=0;;i++){const f=F0*2**(i/GN);if(f>24000)break;GF.push(f)}
+const G=GF.length;
+const db10=p=>10*Math.log10(Math.max(p,1e-30));
+const gi=f=>Math.round(GN*Math.log2(f/F0));
+function nextPow2(n){let p=1;while(p<n)p<<=1;return p}
+function fft(re,im,inv){const n=re.length;
+  for(let i=1,j=0;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+  for(let len=2;len<=n;len<<=1){const h=len>>1,ang=2*Math.PI/len*(inv?1:-1);
+    const twr=new Float64Array(h),twi=new Float64Array(h);for(let k=0;k<h;k++){twr[k]=Math.cos(ang*k);twi[k]=Math.sin(ang*k)}
+    for(let i=0;i<n;i+=len)for(let k=0;k<h;k++){const a=i+k,b=a+h,cr=twr[k],ci=twi[k];const xr=re[b]*cr-im[b]*ci,xi=re[b]*ci+im[b]*cr;re[b]=re[a]-xr;im[b]=im[a]-xi;re[a]+=xr;im[a]+=xi}}
+  if(inv){for(let i=0;i<n;i++){re[i]/=n;im[i]/=n}}}
+/* 빈(bin) 파워를 로그 주파수 격자로: 분수 옥타브 평균 */
+function binsToGrid(P,df,frac,re,im){const nb=P.length,cs=new Float64Array(nb+1);for(let k=0;k<nb;k++)cs[k+1]=cs[k]+P[k];
+  let cr=null,ci=null;if(re){cr=new Float64Array(nb+1);ci=new Float64Array(nb+1);for(let k=0;k<nb;k++){cr[k+1]=cr[k]+re[k];ci[k+1]=ci[k]+im[k]}}
+  const b=frac>0?frac:1/GN,h=2**(b/2),p=new Float64Array(G),oR=re?new Float64Array(G):null,oI=re?new Float64Array(G):null,fmax=(nb-1)*df;
+  for(let i=0;i<G;i++){const f=GF[i];if(f>fmax){p[i]=NaN;if(oR){oR[i]=NaN;oI[i]=NaN}continue}
+    const klo=Math.max(1,Math.ceil(f/h/df)),khi=Math.min(nb-1,Math.floor(f*h/df));
+    if(khi>=klo){const n=khi-klo+1;p[i]=(cs[khi+1]-cs[klo])/n;if(oR){oR[i]=(cr[khi+1]-cr[klo])/n;oI[i]=(ci[khi+1]-ci[klo])/n}}
+    else{const x=f/df,k=Math.min(Math.floor(x),nb-1),t=x-k,k2=Math.min(k+1,nb-1);p[i]=P[k]*(1-t)+P[k2]*t;if(oR){oR[i]=re[k]*(1-t)+re[k2]*t;oI[i]=im[k]*(1-t)+im[k2]*t}}}
+  return{p,re:oR,im:oI}}
+/* RBJ 바이쿼드 계수 [b0,b1,b2,a1,a2] (a0로 정규화). 셸프는 S=1 */
+function biq(t,f,g,q,fs){const A=10**(g/40),w=2*Math.PI*f/fs,cs=Math.cos(w),sn=Math.sin(w),al=sn/(2*q),sA=2*Math.sqrt(A)*(sn/2*Math.SQRT2);let b0,b1,b2,a0,a1,a2;
+  switch(t){
+  case'PK':b0=1+al*A;b1=-2*cs;b2=1-al*A;a0=1+al/A;a1=-2*cs;a2=1-al/A;break;
+  case'LS':b0=A*((A+1)-(A-1)*cs+sA);b1=2*A*((A-1)-(A+1)*cs);b2=A*((A+1)-(A-1)*cs-sA);a0=(A+1)+(A-1)*cs+sA;a1=-2*((A-1)+(A+1)*cs);a2=(A+1)+(A-1)*cs-sA;break;
+  case'HS':b0=A*((A+1)+(A-1)*cs+sA);b1=-2*A*((A-1)+(A+1)*cs);b2=A*((A+1)+(A-1)*cs-sA);a0=(A+1)-(A-1)*cs+sA;a1=2*((A-1)-(A+1)*cs);a2=(A+1)-(A-1)*cs-sA;break;
+  case'LP':b0=(1-cs)/2;b1=1-cs;b2=(1-cs)/2;a0=1+al;a1=-2*cs;a2=1-al;break;
+  case'HP':b0=(1+cs)/2;b1=-(1+cs);b2=(1+cs)/2;a0=1+al;a1=-2*cs;a2=1-al;break;
+  case'NO':b0=1;b1=-2*cs;b2=1;a0=1+al;a1=-2*cs;a2=1-al;break;
+  default:b0=al;b1=0;b2=-al;a0=1+al;a1=-2*cs;a2=1-al}
+  return[b0/a0,b1/a0,b2/a0,a1/a0,a2/a0]}
+function biqDb(c,f,fs){const w=2*Math.PI*f/fs,c1=Math.cos(w),s1=Math.sin(w),c2=Math.cos(2*w),s2=Math.sin(2*w);
+  const nr=c[0]+c[1]*c1+c[2]*c2,ni=-(c[1]*s1+c[2]*s2),dr=1+c[3]*c1+c[4]*c2,di=-(c[3]*s1+c[4]*s2);
+  return 10*Math.log10((nr*nr+ni*ni)/(dr*dr+di*di)+1e-30)}
+function biqRun(c,x){const y=new Float64Array(x.length);let x1=0,x2=0,y1=0,y2=0;for(let i=0;i<x.length;i++){const v=x[i],o=c[0]*v+c[1]*x1+c[2]*x2-c[3]*y1-c[4]*y2;x2=x1;x1=v;y2=y1;y1=o;y[i]=o}return y}
+function filtfilt(c,x){let y=biqRun(c,x);y.reverse();y=biqRun(c,y);return y.reverse()}
+/* 노이즈: RMS를 0.7071(사인파 0 dBFS와 같은 RMS)로 정규화 */
+function makeNoise(fs,sec,pink){const n=Math.round(fs*sec),d=new Float32Array(n);let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0,ss=0;
+  for(let i=0;i<n;i++){const w=Math.random()*2-1;let v;
+    if(pink){b0=0.99886*b0+w*0.0555179;b1=0.99332*b1+w*0.0750759;b2=0.969*b2+w*0.153852;b3=0.8665*b3+w*0.3104856;b4=0.55*b4+w*0.5329522;b5=-0.7616*b5-w*0.016898;v=b0+b1+b2+b3+b4+b5+b6+w*0.5362;b6=w*0.115926}else v=w;
+    d[i]=v;ss+=v*v}
+  let m=0;for(let i=0;i<n;i++)m+=d[i];m/=n;
+  const g=Math.SQRT1_2/Math.sqrt(ss/n-m*m);for(let i=0;i<n;i++)d[i]=(d[i]-m)*g;
+  const xf=Math.round(fs*0.05);for(let i=0;i<xf;i++){const a=i/xf;d[i]=d[i]*a+d[n-xf+i]*(1-a)}
+  return d.subarray(0,n-xf)}
+/* 지수(로그) 스윕 */
+function makeSweep(T,f1,f2,fs){const n=Math.round(T*fs),d=new Float32Array(n),R=Math.log(f2/f1),K=2*Math.PI*f1*T/R;
+  for(let i=0;i<n;i++)d[i]=Math.sin(K*(Math.exp(i/fs*R/T)-1));
+  const fi=Math.round(0.01*fs),fo=Math.round(0.005*fs);
+  for(let i=0;i<fi;i++)d[i]*=0.5-0.5*Math.cos(Math.PI*i/fi);
+  for(let i=0;i<fo;i++)d[n-1-i]*=0.5-0.5*Math.cos(Math.PI*i/fo);
+  return d}
+/* 녹음 / 스윕 스펙트럼 나눗셈으로 임펄스 응답 계산 (대역 밖은 부드럽게 0) */
+function deconv(rec,sw,f1,f2,fs){const N=nextPow2(Math.max(rec.length,sw.length)+16);
+  const xr=new Float64Array(N),xi=new Float64Array(N),yr=new Float64Array(N),yi=new Float64Array(N);
+  xr.set(sw);yr.set(rec);fft(xr,xi);fft(yr,yi);
+  let mx=0;for(let k=0;k<=N/2;k++){const f=k*fs/N;if(f>=f1&&f<=f2){const p=xr[k]*xr[k]+xi[k]*xi[k];if(p>mx)mx=p}}
+  const hr=new Float64Array(N),hi=new Float64Array(N),lo1=f1*2**(-1/3),hi1=Math.min(f2*2**(1/6),fs/2),eps=mx*1e-7;
+  for(let k=0;k<=N/2;k++){const f=k*fs/N;let w;
+    if(f>=f1&&f<=f2)w=1;else if(f<f1&&f>lo1)w=0.5-0.5*Math.cos(Math.PI*Math.log(f/lo1)/Math.log(f1/lo1));else if(f>f2&&f<hi1)w=0.5+0.5*Math.cos(Math.PI*Math.log(f/f2)/Math.log(hi1/f2));else w=0;
+    const p=xr[k]*xr[k]+xi[k]*xi[k]+eps,r=w*(yr[k]*xr[k]+yi[k]*xi[k])/p,m=w*(yi[k]*xr[k]-yr[k]*xi[k])/p;
+    hr[k]=r;hi[k]=m;if(k>0&&k<N/2){hr[N-k]=r;hi[N-k]=-m}}
+  hi[0]=0;hi[N/2]=0;fft(hr,hi,true);return hr}
+function extractIR(h,fs,recLen){let pk=0,mv=0;const lim=Math.min(h.length,recLen);for(let i=0;i<lim;i++){const a=Math.abs(h[i]);if(a>mv){mv=a;pk=i}}
+  const pre=Math.round(0.01*fs),post=Math.max(Math.round(0.05*fs),Math.min(Math.round(1.5*fs),recLen-pk-1)),n=pre+post,ir=new Float32Array(n),L=h.length;
+  for(let i=0;i<n;i++){const j=pk-pre+i;ir[i]=h[((j%L)+L)%L]}
+  return{ir,pre,peak:pk}}
+function envelope(x){const N=nextPow2(x.length),re=new Float64Array(N),im=new Float64Array(N);re.set(x);fft(re,im);
+  for(let k=1;k<N/2;k++){re[k]*=2;im[k]*=2}for(let k=N/2+1;k<N;k++){re[k]=0;im[k]=0}fft(re,im,true);
+  const e=new Float64Array(x.length);for(let i=0;i<x.length;i++)e[i]=Math.hypot(re[i],im[i]);return e}
+/* 슈뢰더 역적분 감쇠 분석 */
+function decay(y,fs,pre){const n=y.length-pre;if(n<fs*0.05)return{};const e=new Float64Array(n);for(let i=0;i<n;i++){const v=y[pre+i];e[i]=v*v}
+  const tailN=Math.max(1,Math.floor(n*0.15));let nz=0;for(let i=n-tailN;i<n;i++)nz+=e[i];nz/=tailN;
+  const blk=Math.max(1,Math.round(0.01*fs));let pkE=0;for(let i=0;i<Math.min(n,blk*3);i++)if(e[i]>pkE)pkE=e[i];
+  let end=n;for(let b=Math.round(0.005*fs);b+blk<=n;b+=blk){let s=0;for(let i=b;i<b+blk;i++)s+=e[i];if(s/blk<nz*2){end=b;break}}
+  const Sc=new Float64Array(end+1);for(let i=end-1;i>=0;i--)Sc[i]=Sc[i+1]+Math.max(e[i]-nz,0);
+  if(!(Sc[0]>0))return{};
+  const db=new Float64Array(end);for(let i=0;i<end;i++)db[i]=10*Math.log10(Math.max(Sc[i]/Sc[0],1e-12));
+  const dr=10*Math.log10(Math.max(pkE,1e-30)/Math.max(nz,1e-30));
+  const fit=(a,b,need)=>{if(dr<need)return null;let i1=-1,i2=-1;for(let i=0;i<end;i++){if(i1<0&&db[i]<=a)i1=i;if(db[i]<=b){i2=i;break}}
+    if(i1<0||i2<0||i2-i1<4||i2>end*0.92)return null;const st=Math.max(1,Math.floor((i2-i1)/3000));let sx=0,sy=0,sxx=0,sxy=0,k=0;
+    for(let i=i1;i<=i2;i+=st){const t=i/fs;sx+=t;sy+=db[i];sxx+=t*t;sxy+=t*db[i];k++}const sl=(k*sxy-sx*sy)/(k*sxx-sx*sx);return sl<0?-60/sl:null};
+  const step=Math.max(1,Math.floor(end/1500)),cx=[],cy=[];for(let i=0;i<end;i+=step){cx.push(i/fs*1000);cy.push(db[i])}
+  return{edt:fit(0,-10,20),t20:fit(-5,-25,35),t30:fit(-5,-35,45),dr,cx,cy,tEndMs:end/fs*1000}}
+function roomModes(L,W,H,c,fmax){const out=[],nm=v=>Math.floor(2*fmax*v/c);
+  for(let a=0;a<=nm(L);a++)for(let b=0;b<=nm(W);b++)for(let d=0;d<=nm(H);d++){if(!a&&!b&&!d)continue;const f=c/2*Math.sqrt((a/L)**2+(b/W)**2+(d/H)**2);if(f<=fmax)out.push({f,a,b,d,t:(a>0)+(b>0)+(d>0)})}
+  return out.sort((x,y)=>x.f-y.f)}
+function aW(f){const f2=f*f,r=(12194**2*f2*f2)/((f2+20.6**2)*Math.sqrt((f2+107.7**2)*(f2+737.9**2))*(f2+12194**2));return r*r*10**0.2}
+function cW(f){const f2=f*f,r=(12194**2*f2)/((f2+20.6**2)*(f2+12194**2));return r*r*10**0.0062}
+function wav32(data,fs){const n=data.length,b=new ArrayBuffer(44+n*4),v=new DataView(b),w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+n*4,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,3,true);v.setUint16(22,1,true);v.setUint32(24,fs,true);v.setUint32(28,fs*4,true);v.setUint16(32,4,true);v.setUint16(34,32,true);w(36,'data');v.setUint32(40,n*4,true);
+  for(let i=0;i<n;i++)v.setFloat32(44+i*4,data[i],true);return b}
+function parseCal(txt){const pts=[];for(const line of txt.split(/\r?\n/)){const s=line.trim();if(!s||/^[*"#;A-Za-zㄱ-힝]/.test(s))continue;const n=s.split(/[\s,;]+/).map(Number);if(n.length>=2&&isFinite(n[0])&&isFinite(n[1])&&n[0]>0)pts.push([n[0],n[1]])}
+  return pts.sort((a,b)=>a[0]-b[0])}
+function calToGrid(pts){const out=new Float64Array(G);if(!pts.length)return out;let j=0;
+  for(let i=0;i<G;i++){const f=GF[i];if(f<=pts[0][0]){out[i]=pts[0][1];continue}if(f>=pts[pts.length-1][0]){out[i]=pts[pts.length-1][1];continue}
+    while(j<pts.length-2&&pts[j+1][0]<f)j++;while(j>0&&pts[j][0]>f)j--;const[fa,da]=pts[j],[fb,dbv]=pts[j+1],t=Math.log(f/fa)/Math.log(fb/fa);out[i]=da+(dbv-da)*t}
+  return out}
+/* 자동 EQ: 목표보다 높은 피크만 컷 */
+function autoEQ(src,tgt,f0,f1,nMax,cut,fs){const i0=Math.max(0,gi(f0)),i1=Math.min(G-1,gi(f1)),eq=new Float64Array(G),bands=[];
+  for(let n=0;n<nMax;n++){let bi=-1,br=1.0;for(let i=i0;i<=i1;i++){const r=src[i]+eq[i]-tgt[i];if(isFinite(r)&&r>br){br=r;bi=i}}if(bi<0)break;
+    const R=i=>src[i]+eq[i]-tgt[i];let l=bi,h=bi;while(l>i0&&R(l-1)>br/2)l--;while(h<i1&&R(h+1)>br/2)h++;
+    const bw=Math.max((h-l+1)/GN,1/12),k=2**bw,q=Math.min(10,Math.max(0.5,Math.sqrt(k)/(k-1)));
+    const b={on:true,type:'PK',f:Math.round(GF[bi]),g:-Math.round(Math.min(br,cut)*10)/10,q:Math.round(q*100)/100};bands.push(b);
+    const c=biq('PK',b.f,b.g,b.q,fs);for(let i=0;i<G;i++)if(GF[i]<fs/2)eq[i]+=biqDb(c,GF[i],fs)}
+  return bands}
+return{GN,F0,GF,G,db10,gi,nextPow2,fft,binsToGrid,biq,biqDb,biqRun,filtfilt,makeNoise,makeSweep,deconv,extractIR,envelope,decay,roomModes,aW,cW,wav32,parseCal,calToGrid,autoEQ}})();
+</script>
+
+<script>
+{
+const {GN,F0,GF,G,db10,gi,nextPow2,fft,binsToGrid,biq,biqDb,filtfilt,makeNoise,makeSweep,deconv,extractIR,envelope,decay,roomModes,aW,cW,wav32,parseCal,calToGrid}=DSP;
+const LANG={v:'ko'},L=(k,e)=>LANG.v==='en'?e:k;
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const LSK='roomtuner.v1',ACC='#ff7a59',EQC='#e0ad55';
+const PAL=['#4fc3f7','#c6e377','#f6c85f','#b39ddb','#ff8fb1','#7fdbca','#d9dde0','#ffa07a','#80cbc4','#f48fb1'];
+const REC_SRC=`class R extends AudioWorkletProcessor{constructor(){super();this.on=false;this.b=[];this.n=0;this.port.onmessage=e=>{this.on=e.data}}
+process(inp){const ch=inp[0]&&inp[0][0];if(this.on&&ch){this.b.push(ch.slice(0));this.n+=ch.length;if(this.n>=4096){this.port.postMessage(this.b);this.b=[];this.n=0}}
+else if(!this.on&&this.n){this.port.postMessage(this.b);this.b=[];this.n=0}return true}}registerProcessor('rec-tap',R);`;
+function recStart(){S.rec=[];if(S.recNode)S.recNode.port.postMessage(true);else S.recOn=true}
+async function recStop(){if(S.recNode)S.recNode.port.postMessage(false);else S.recOn=false;await new Promise(r=>setTimeout(r,160));const c=S.rec||[];S.rec=null;return c}
+const TYPES={},TYPES_KO={PK:'피킹',LS:'로우 셸프',HS:'하이 셸프',HP:'하이패스',LP:'로우패스',NO:'노치'},TYPES_EN={PK:'Peaking',LS:'Low shelf',HS:'High shelf',HP:'High-pass',LP:'Low-pass',NO:'Notch'};Object.assign(TYPES,TYPES_KO);
+const WA={PK:'peaking',LS:'lowshelf',HS:'highshelf',HP:'highpass',LP:'lowpass',NO:'notch'};
+const gOK=t=>t==='PK'||t==='LS'||t==='HS',qOK=t=>t!=='LS'&&t!=='HS';
+const THIRD=Array.from({length:31},(_,i)=>1000*2**((i-17)/3));
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtF=f=>f>=1000?(+(f/1000).toFixed(f>=10000?1:2))+'k':String(+f.toFixed(f<100?1:0));
+const fmtN=v=>{const r=Math.round(v*100)/100;return(Object.is(r,-0)?0:r).toString()};
+const S={view:'rta',sub:'fr',traces:[],meas:[],bands:[],active:null,cal:100,micPts:null,micGrid:null,rec:null,gen:null,peak:null,avgN:0,msT:0,leqE:0,leqT:0,max:-Infinity,uiT:0,lastTs:0,fs:48000,pkIn:0,paused:false,selB:null,drag:null,sweeping:false};
+let idSeq=1;
+
+/* ---------- 공통 ---------- */
+function msg(t,bad){const m=$('#msg');m.textContent=t;m.className='msg show'+(bad?' bad':'');clearTimeout(msg.t);msg.t=setTimeout(()=>m.className='msg',bad?9000:5000)}
+function save(){try{const o={v:{},bands:S.bands,cal:S.cal,micPts:S.micPts,w:segVal('#splW'),t:segVal('#splT')};for(const e of $$('[data-save]'))o.v[e.id]=e.type==='checkbox'?e.checked:e.value;localStorage.setItem(LSK,JSON.stringify(o))}catch(e){}}
+function load(){try{const o=JSON.parse(localStorage.getItem(LSK)||'null');if(!o)return;
+  for(const[k,v]of Object.entries(o.v||{})){const e=document.getElementById(k);if(!e||!e.hasAttribute('data-save'))continue;if(e.type==='checkbox')e.checked=!!v;else e.value=v}
+  if(Array.isArray(o.bands))S.bands=o.bands.filter(b=>b&&TYPES[b.type]&&isFinite(b.f)&&isFinite(b.g)&&isFinite(b.q)).slice(0,12);
+  if(isFinite(o.cal))S.cal=+o.cal;if(Array.isArray(o.micPts)&&o.micPts.length){S.micPts=o.micPts;S.micGrid=calToGrid(o.micPts)}
+  if(o.w)segSet('#splW',o.w);if(o.t)segSet('#splT',o.t)}catch(e){}}
+function saveFile(name,data,type){const url=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000)}
+const segVal=s=>{const b=$(s+' [aria-pressed=true]');return b?b.dataset.v:''};
+function segSet(s,v){for(const b of $$(s+' button'))b.setAttribute('aria-pressed',String(b.dataset.v===v))}
+const mc=i=>S.micGrid?S.micGrid[i]:0;
+const mcF=f=>S.micGrid?S.micGrid[clamp(gi(f),0,G-1)]:0;
+function lowerBound(xs,x){let lo=0,hi=xs.length;while(lo<hi){const m=(lo+hi)>>1;if(xs[m]<x)lo=m+1;else hi=m}return lo}
+function nearest(xs,x){if(!xs.length)return-1;const i=lowerBound(xs,x);if(i<=0)return 0;if(i>=xs.length)return xs.length-1;return x-xs[i-1]<xs[i]-x?i-1:i}
+
+/* ---------- 그래프 ---------- */
+function niceStep(r){const p=10**Math.floor(Math.log10(r)),n=r/p;return(n<1.5?1:n<3?2:n<7?5:10)*p}
+function linTicks(a,b,n){const st=niceStep((b-a)/Math.max(1,n)),out=[];for(let v=Math.ceil(a/st)*st;v<=b+st*1e-6;v+=st)out.push({v:Math.round(v/st)*st,major:true});return out}
+function logTicks(a,b){const out=[];for(let d=10**Math.floor(Math.log10(a));d<=b;d*=10)for(let m=1;m<10;m++){const v=d*m;if(v>=a*0.999&&v<=b*1.001)out.push({v,major:m===1||m===2||m===5})}return out}
+function drawPlot(cv,o){const dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;if(!W||!H)return;
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+  const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
+  if(o.y0>o.y1){const t=o.y0;o.y0=o.y1;o.y1=t}if(o.y0===o.y1)o.y1=o.y0+1;
+  const m={l:o.noY?14:54,r:o.y2?50:16,t:14,b:30},pw=Math.max(10,W-m.l-m.r),ph=Math.max(10,H-m.t-m.b);
+  const lx0=o.log?Math.log(o.x0):o.x0,lx1=o.log?Math.log(o.x1):o.x1;
+  const X=x=>m.l+((o.log?Math.log(x):x)-lx0)/(lx1-lx0)*pw,Y=y=>m.t+(o.y1-y)/(o.y1-o.y0)*ph;
+  const Xi=px=>{const v=lx0+(px-m.l)/pw*(lx1-lx0);return o.log?Math.exp(v):v};
+  const mp={X,Y,Xi,m,pw,ph,o};cv._map=mp;
+  g.font='12.5px "IBM Plex Sans KR",system-ui,sans-serif';g.textBaseline='middle';g.lineWidth=1;
+  const narrow=W<520;
+  for(const t of(o.log?logTicks(o.x0,o.x1):linTicks(o.x0,o.x1,narrow?4:9))){const x=Math.round(X(t.v))+.5;g.strokeStyle=t.major?'#343b41':'#1f2428';g.beginPath();g.moveTo(x,m.t);g.lineTo(x,m.t+ph);g.stroke();
+    if(t.major&&(!narrow||!o.log||String(t.v)[0]!=='2')){g.fillStyle='#b8c0c6';g.textAlign='center';g.fillText(o.xFmt?o.xFmt(t.v):fmtN(t.v),x,H-m.b/2+2)}}
+  if(!o.noY){for(const t of linTicks(o.y0,o.y1,Math.max(3,Math.floor(ph/34)))){const y=Math.round(Y(t.v))+.5;g.strokeStyle='#272c31';g.beginPath();g.moveTo(m.l,y);g.lineTo(m.l+pw,y);g.stroke();g.fillStyle='#b8c0c6';g.textAlign='right';g.fillText(fmtN(t.v),m.l-6,y)}}
+  if(o.y2){const Y2=v=>m.t+(o.y2.hi-v)/(o.y2.hi-o.y2.lo)*ph;mp.Y2=Y2;mp.Y2i=py=>o.y2.hi-(py-m.t)/ph*(o.y2.hi-o.y2.lo);
+    for(const t of linTicks(o.y2.lo,o.y2.hi,Math.max(3,Math.floor(ph/34)))){g.fillStyle=EQC;g.textAlign='left';g.fillText(fmtN(t.v),m.l+pw+6,Y2(t.v))}
+    g.strokeStyle='rgba(224,173,85,.35)';g.setLineDash([2,3]);g.beginPath();g.moveTo(m.l,Math.round(Y2(0))+.5);g.lineTo(m.l+pw,Math.round(Y2(0))+.5);g.stroke();g.setLineDash([])}
+  g.save();g.beginPath();g.rect(m.l,m.t,pw,ph);g.clip();
+  for(const v of o.vlines||[]){if(v.x<o.x0||v.x>o.x1)continue;const x=Math.round(X(v.x))+.5;g.strokeStyle=v.c;g.setLineDash(v.solid?[]:[3,4]);g.beginPath();g.moveTo(x,m.t);g.lineTo(x,m.t+ph);g.stroke();g.setLineDash([]);if(v.label&&!narrow){const right=x>m.l+pw-60;g.fillStyle=v.c;g.textAlign=right?'right':'left';g.fillText(v.label,right?x-4:x+3,m.t+10)}}
+  for(const s of o.series){
+    if(s.bars){for(let i=0;i<s.bars.length;i++){const b=s.bars[i];if(!isFinite(b.v))continue;const x0=X(b.lo)+1,x1=X(b.hi)-1,y=Y(b.v);g.globalAlpha=.78;g.fillStyle=s.c;g.fillRect(x0,y,Math.max(1,x1-x0),m.t+ph-y);g.globalAlpha=1;
+      if(s.pk&&isFinite(s.pk[i])){g.fillStyle='#ffd9cf';g.fillRect(x0,Y(s.pk[i])-1,Math.max(1,x1-x0),2)}}continue}
+    const xs=s.xs,ys=s.ys,YY=s.axis2?mp.Y2:Y,i0=Math.max(0,lowerBound(xs,o.x0)-1),i1=Math.min(xs.length-1,lowerBound(xs,o.x1)+1);
+    g.strokeStyle=s.c;g.lineWidth=s.w||1.5;g.globalAlpha=s.alpha??1;g.setLineDash(s.dash||[]);g.lineJoin='round';g.beginPath();
+    const dense=(i1-i0)>pw*3;let pen=false,col=NaN,mn=0,mx=0;
+    for(let i=i0;i<=i1;i++){const yv=ys[i];if(!isFinite(yv)){pen=false;continue}const px=X(xs[i]),py=YY(Math.max(yv,o.y0-1000));
+      if(dense){const c=Math.round(px);if(c===col&&pen){if(py<mn)mn=py;if(py>mx)mx=py;continue}if(pen){g.lineTo(col,mn);g.lineTo(col,mx)}col=c;mn=mx=py}
+      if(!pen){g.moveTo(px,py);pen=true}else g.lineTo(px,py)}
+    if(dense&&pen){g.lineTo(col,mn);g.lineTo(col,mx)}
+    g.stroke();g.setLineDash([]);g.globalAlpha=1}
+  if(o.after)o.after(g,mp);
+  g.restore();
+  g.strokeStyle='#353b41';g.lineWidth=1;g.strokeRect(m.l+.5,m.t+.5,pw-1,ph-1);
+  if(o.empty){g.fillStyle='#b0b8bf';g.font='15px "IBM Plex Sans KR",system-ui,sans-serif';g.textAlign='center';g.fillText(o.empty,m.l+pw/2,m.t+ph/2)}}
+function attachReadout(fig){const cv=fig.querySelector('canvas'),tip=document.createElement('div');tip.className='tip';tip.hidden=true;fig.appendChild(tip);
+  cv.addEventListener('pointermove',e=>{const mp=cv._map;if(!mp||S.drag!=null||mp.o.noTip){tip.hidden=true;return}const r=cv.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;
+    if(px<mp.m.l||px>mp.m.l+mp.pw||py<mp.m.t||py>mp.m.t+mp.ph){tip.hidden=true;return}
+    const x=mp.Xi(px),o=mp.o,L=[`<b>${o.log?fmtF(x)+' Hz':x.toFixed(2)+' ms'}</b>`];
+    for(const s of o.series){if(!s.name)continue;let v=NaN;if(s.bars){const b=s.bars.find(b=>x>=b.lo&&x<b.hi);v=b?b.v:NaN}else{const i=nearest(s.xs,x);v=i>=0?s.ys[i]:NaN}
+      if(isFinite(v))L.push(`<span style="color:${s.c}">●</span> ${esc(s.name)} <b>${v.toFixed(1)}</b>${s.unit||''}`)}
+    if(L.length>12)L.length=12;tip.innerHTML=L.join('<br>');tip.hidden=false;const tw=tip.offsetWidth,th=tip.offsetHeight;
+    tip.style.left=(px+16+tw>r.width?px-tw-12:px+16)+'px';tip.style.top=clamp(py+12,4,r.height-th-4)+'px'});
+  cv.addEventListener('pointerleave',()=>tip.hidden=true)}
+function freqOpts(y0,y1){const a=+$(y0).value,b=+$(y1).value;return{log:true,x0:20,x1:20000,y0:isFinite(a)?a:0,y1:isFinite(b)?b:100,xFmt:fmtF,series:[],vlines:modeLines()}}
+function autoRange(arrs,id0,id1,span){let mx=-Infinity;for(const a of arrs)for(let i=0;i<a.length;i++){const f=GF[i];if(f>=20&&f<=20000&&isFinite(a[i])&&a[i]>mx)mx=a[i]}
+  if(!isFinite(mx)){msg(L('범위를 정할 데이터가 없습니다.','No data to set the range from.'),1);return}const top=Math.ceil((mx+6)/5)*5;$(id1).value=top;$(id0).value=top-(span||60);save();redraw()}
+
+/* ---------- 오디오 엔진 ---------- */
+async function ensureCtx(){if(S.initP)await S.initP;if(S.ctx){if(S.ctx.state!=='running'){try{await S.ctx.resume()}catch(e){}}engineChip();return S.ctx}
+  S.initP=buildGraph();const c=await S.initP;S.initP=null;return c}
+async function buildGraph(){
+  const AC=window.AudioContext||window.webkitAudioContext;if(!AC){msg(L('이 브라우저는 Web Audio를 지원하지 않습니다.','This browser does not support Web Audio.'),1);return null}
+  const ctx=new AC({latencyHint:'interactive'});S.ctx=ctx;S.fs=ctx.sampleRate;
+  S.srcBus=ctx.createGain();S.post=ctx.createGain();S.gL=ctx.createGain();S.gR=ctx.createGain();S.merger=ctx.createChannelMerger(2);S.master=ctx.createGain();
+  S.post.connect(S.gL);S.post.connect(S.gR);S.gL.connect(S.merger,0,0);S.gR.connect(S.merger,0,1);S.merger.connect(S.master);S.master.connect(ctx.destination);
+  S.inBus=ctx.createGain();S.inBus.channelCount=1;S.inBus.channelCountMode='explicit';S.loopG=ctx.createGain();S.post.connect(S.loopG);S.loopG.connect(S.inBus);
+  S.micG=ctx.createGain();S.micG.connect(S.inBus);
+  S.an=ctx.createAnalyser();S.an.smoothingTimeConstant=0;S.an.minDecibels=-160;S.an.maxDecibels=0;S.inBus.connect(S.an);
+  const z=ctx.createGain();z.gain.value=0;z.connect(ctx.destination);
+  try{if(!ctx.audioWorklet)throw new Error('no worklet');let ok=false;
+    try{await ctx.audioWorklet.addModule('data:text/javascript;charset=utf-8,'+encodeURIComponent(REC_SRC));ok=true}catch(e){}
+    if(!ok){const url=URL.createObjectURL(new Blob([REC_SRC],{type:'text/javascript'}));try{await ctx.audioWorklet.addModule(url)}finally{URL.revokeObjectURL(url)}}
+    S.recNode=new AudioWorkletNode(ctx,'rec-tap',{numberOfInputs:1,numberOfOutputs:1,channelCount:1,channelCountMode:'explicit'});S.recNode.port.onmessage=e=>{if(S.rec)for(const c of e.data)S.rec.push(c)};S.inBus.connect(S.recNode);S.recNode.connect(z)}
+  catch(e){S.recNode=null;S.sp=ctx.createScriptProcessor(16384,1,1);S.inBus.connect(S.sp);S.sp.connect(z);S.sp.onaudioprocess=ev=>{if(S.rec&&S.recOn)S.rec.push(new Float32Array(ev.inputBuffer.getChannelData(0)))}}
+  const mk=pink=>{const d=makeNoise(S.fs,12,pink),b=ctx.createBuffer(1,d.length,S.fs);b.copyToChannel(d,0);return b};S.pinkBuf=mk(true);S.whiteBuf=mk(false);
+  rebuildEQ();setRoute();setInputSource();setupAnalyser();
+  ctx.onstatechange=engineChip;if(ctx.state!=='running'){try{await ctx.resume()}catch(e){}}engineChip();return ctx}
+function engineChip(){const c=S.ctx,ch=$('#engChip'),b=$('#btnAudio');if(!c||c.state!=='running'){ch.textContent=L('오디오 꺼짐','Audio off');ch.classList.remove('on');b.textContent=L('오디오 켜기','Start audio');b.classList.add('pri');return}
+  const lat=Math.round(((c.baseLatency||0)+(c.outputLatency||0))*1000);ch.textContent=L(`${(c.sampleRate/1000).toFixed(1)} kHz · 출력 지연 ${lat} ms`,`${(c.sampleRate/1000).toFixed(1)} kHz · output latency ${lat} ms`);ch.classList.add('on');b.textContent=L('오디오 끄기','Stop audio');b.classList.remove('pri')}
+function setRoute(){if(!S.ctx)return;const v=$('#outCh').value,t=S.ctx.currentTime;S.gL.gain.setTargetAtTime(v!=='R'?1:0,t,0.01);S.gR.gain.setTargetAtTime(v!=='L'?1:0,t,0.01)}
+function setInputSource(){if(!S.ctx)return;const loop=$('#inSrc').value==='loop',t=S.ctx.currentTime;S.micG.gain.setTargetAtTime(loop?0:1,t,0.01);S.loopG.gain.setTargetAtTime(loop?1:0,t,0.01);S.master.gain.setTargetAtTime(loop&&$('#muteLoop').checked?0:1,t,0.01);resetAvg()}
+function setupAnalyser(){if(!S.an)return;const n=+$('#fftSize').value;S.an.fftSize=n;const nb=n/2;S.fb=new Float32Array(nb);S.tb=new Float32Array(n);S.raw=new Float64Array(nb);S.avg=new Float64Array(nb);S.df=S.fs/n;
+  S.wA=new Float64Array(nb);S.wC=new Float64Array(nb);for(let k=0;k<nb;k++){const f=Math.max(k*S.df,1);S.wA[k]=aW(f);S.wC[k]=cW(f)}resetAvg()}
+function resetAvg(){S.avgN=0;S.peak=null}
+async function listDevices(){try{const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput'),sel=$('#inDev'),cur=sel.value;
+  sel.innerHTML=L('<option value="">기본 입력 장치</option>','<option value="">Default input device</option>')+ds.map((d,i)=>`<option value="${esc(d.deviceId)}">${esc(d.label||L('입력 장치 ','Input device ')+(i+1))}</option>`).join('');if([...sel.options].some(o=>o.value===cur))sel.value=cur}catch(e){}}
+async function micConnect(){const ctx=await ensureCtx();if(!ctx)return;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){msg(L('이 환경에서는 마이크를 쓸 수 없습니다. 파일을 Chrome·Edge로 직접 열거나 localhost로 여세요.','The microphone is not available here. Open the file directly in Chrome or Edge, or serve it from localhost.'),1);return}
+  try{if(S.stream)S.stream.getTracks().forEach(t=>t.stop());const id=$('#inDev').value;
+    S.stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined,echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:1}}});
+    if(S.micSrc)S.micSrc.disconnect();S.micSrc=ctx.createMediaStreamSource(S.stream);S.micSrc.connect(S.micG);
+    await listDevices();const tr=S.stream.getAudioTracks()[0],set=tr&&tr.getSettings?tr.getSettings():{};if(set.deviceId&&[...$('#inDev').options].some(o=>o.value===set.deviceId))$('#inDev').value=set.deviceId;
+    if($('#inSrc').value!=='mic')$('#inSrc').value='mic';setInputSource();$('#btnMic').classList.add('on');$('#btnMic').textContent=L('마이크 연결됨','Mic connected');
+    msg(L('마이크 연결: ','Mic connected: ')+(tr?tr.label||L('입력 장치','input device'):L('입력 장치','input device'))+(set.echoCancellation?L(' (주의: 에코 제거가 켜져 있습니다)',' (warning: echo cancellation is on)'):''))}
+  catch(e){$('#btnMic').classList.remove('on');$('#btnMic').textContent=L('마이크 연결','Connect mic');msg(L('마이크 연결 실패: ','Mic connection failed: ')+(e.message||e.name)+L(' — 브라우저 권한을 확인하세요. 마이크 없이 시험하려면 입력을 "내부 루프백"으로 바꾸세요.',' — check the browser permission. To test without a mic, set Input to "Internal loopback".'),1)}}
+
+/* ---------- 신호 발생기 ---------- */
+const lvl=()=>+$('#genLvl').value;
+async function genStart(){const ctx=await ensureCtx();if(!ctx)return;genStop();const type=$('#genType').value,g=ctx.createGain();g.gain.value=0;g.connect(S.srcBus);const nodes=[];let src;
+  if(type==='sine'){src=ctx.createOscillator();src.frequency.value=clamp(+$('#genFreq').value||1000,10,S.fs/2*0.98);src.connect(g)}
+  else{src=ctx.createBufferSource();src.buffer=type==='white'?S.whiteBuf:S.pinkBuf;src.loop=true;
+    if(type==='band'){const f=+$('#genBand').value;let last=src;for(let k=0;k<2;k++){const b=ctx.createBiquadFilter();b.type='bandpass';b.frequency.value=f;b.Q.value=1.414;last.connect(b);last=b;nodes.push(b)}last.connect(g)}else src.connect(g)}
+  src.start();g.gain.setTargetAtTime(10**(lvl()/20),ctx.currentTime,0.03);S.gen={src,g,nodes,type};genUI()}
+function genStop(){if(!S.gen)return;const{src,g}=S.gen,t=S.ctx.currentTime;g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(0,t,0.02);try{src.stop(t+0.15)}catch(e){}setTimeout(()=>{try{g.disconnect()}catch(e){}},400);S.gen=null;genUI()}
+function toggleGen(){if(S.gen)genStop();else genStart()}
+function genUI(){const b=$('#btnGen');b.textContent=S.gen?L('정지','Stop'):L('재생','Play');b.classList.toggle('pri',!S.gen);b.classList.toggle('on',!!S.gen);const t=$('#genType').value;$('#genFreqBox').hidden=t!=='sine';$('#genBandBox').hidden=t!=='band';$('#genLvlV').value=lvl()+' dBFS'}
+
+/* ---------- 실시간 분석 ---------- */
+const TAU={fast:0.15,slow:1};
+function rtaTick(ts){requestAnimationFrame(rtaTick);if(!S.an||!S.fb||S.initP||!S.ctx||S.ctx.state!=='running')return;
+  const dt=S.lastTs?Math.min(0.25,(ts-S.lastTs)/1000):1/60;S.lastTs=ts;
+  S.an.getFloatFrequencyData(S.fb);S.an.getFloatTimeDomainData(S.tb);
+  const nb=S.fb.length,raw=S.raw;for(let k=0;k<nb;k++){const v=S.fb[k];raw[k]=v>-250?10**(v/10):0}
+  levels(dt,ts);
+  if(S.view!=='rta'||S.paused||S.sweeping)return;
+  const mode=$('#rtaAvg').value,avg=S.avg;
+  if(mode==='none'||!S.avgN){avg.set(raw);S.avgN=1}
+  else if(mode==='inf'){const n=S.avgN;for(let k=0;k<nb;k++)avg[k]=(avg[k]*n+raw[k])/(n+1);S.avgN=n+1}
+  else{const a=1-Math.exp(-dt/TAU[mode]);for(let k=0;k<nb;k++)avg[k]+=(raw[k]-avg[k])*a;S.avgN++}
+  computeRTA();drawRTA()}
+function computeRTA(){const n=+$('#rtaSm').value,g=binsToGrid(S.avg,S.df,n?1/n:0).p,db=new Float64Array(G),tilt=$('#rtaTilt').checked;
+  for(let i=0;i<G;i++){const p=g[i];db[i]=isNaN(p)?NaN:db10(p)+S.cal-mc(i)+(tilt?10*Math.log10(GF[i]/1000):0)}
+  let bars=null;if($('#rtaDisp').value==='bars'){bars=THIRD.filter(fc=>fc*2**(1/6)<S.fs/2).map(fc=>{const lo=fc*2**(-1/6),hi=fc*2**(1/6),k0=Math.max(1,Math.ceil(lo/S.df)),k1=Math.min(S.avg.length-1,Math.floor(hi/S.df));let s=0;for(let k=k0;k<=k1;k++)s+=S.avg[k];
+    if(k1<k0){const k=Math.round(fc/S.df);s=S.avg[clamp(k,1,S.avg.length-1)]}return{lo,hi,fc,v:db10(s)+S.cal-mcF(fc)}})}
+  if($('#rtaPeak').checked){const len=bars?bars.length:G,mode=bars?'b':'l';if(!S.peak||S.peak.mode!==mode||S.peak.v.length!==len)S.peak={mode,v:new Float64Array(len).fill(-Infinity)};
+    const pv=S.peak.v;for(let i=0;i<len;i++){const v=bars?bars[i].v:db[i];if(v>pv[i])pv[i]=v}}else S.peak=null;
+  S.rta={db,bars}}
+function drawRTA(){const o=freqOpts('#rtaY0','#rtaY1');for(const t of S.traces)if(t.vis)o.series.push({xs:GF,ys:t.db,c:t.c,w:1.25,name:t.name});
+  if(S.rta){if(S.rta.bars)o.series.push({bars:S.rta.bars,pk:S.peak&&S.peak.mode==='b'?S.peak.v:null,c:ACC,name:L('실시간','Live')});
+    else{if(S.peak&&S.peak.mode==='l')o.series.push({xs:GF,ys:S.peak.v,c:'#ffc2b2',w:1,dash:[2,3],name:L('피크 홀드','Peak hold')});o.series.push({xs:GF,ys:S.rta.db,c:ACC,w:1.8,name:L('실시간','Live')})}}
+  else if(!S.traces.some(t=>t.vis))o.empty=S.ctx?L('입력을 기다리는 중','Waiting for input'):L('오디오 켜기를 누르고 마이크를 연결하세요','Press Start audio and connect a microphone');
+  drawPlot($('#cvRta'),o)}
+function capture(){if(!S.rta){msg(L('캡처할 실시간 데이터가 없습니다.','No live data to capture.'),1);return}const n=S.traces.length+1;S.traces.push({id:idSeq++,name:L('캡처 ','Capture ')+n,db:Float64Array.from(S.rta.db),c:PAL[(n+5)%PAL.length],vis:true});renderTraces();refreshEqSrc();redraw();msg(L(`캡처 ${n}을 저장했습니다. EQ 탭에서 대상으로 고를 수 있습니다.`,`Saved capture ${n}. You can pick it as the target in the EQ tab.`))}
+function renderTraces(){$('#traceList').innerHTML=S.traces.map(t=>L(`<div class="trc" data-id="${t.id}"><span class="dot" style="background:${t.c}"></span><input type="checkbox" data-a="vis" ${t.vis?'checked':''} aria-label="표시"><input class="nm" data-a="nm" value="${esc(t.name)}" aria-label="이름"><button class="mini" data-a="csv">CSV</button><button class="mini x" data-a="del">삭제</button></div>`,`<div class="trc" data-id="${t.id}"><span class="dot" style="background:${t.c}"></span><input type="checkbox" data-a="vis" ${t.vis?'checked':''} aria-label="Show"><input class="nm" data-a="nm" value="${esc(t.name)}" aria-label="Name"><button class="mini" data-a="csv">CSV</button><button class="mini x" data-a="del">Delete</button></div>`)).join('')}
+function levels(dt,ts){const tb=S.tb;let ss=0,pk=0;for(let i=0;i<tb.length;i++){const v=tb[i];ss+=v*v;const a=v<0?-v:v;if(a>pk)pk=a}
+  const ms=ss/tb.length,raw=S.raw;let sz=0,sa=0,sc=0;for(let k=1;k<raw.length;k++){const p=raw[k];sz+=p;sa+=p*S.wA[k];sc+=p*S.wC[k]}
+  const w=segVal('#splW'),msw=sz>0?ms*(w==='A'?sa/sz:w==='C'?sc/sz:1):0,tau=segVal('#splT')==='S'?1:0.125;
+  S.msT+=(msw-S.msT)*(1-Math.exp(-dt/tau));S.msF=(S.msF||0)+(msw-(S.msF||0))*(1-Math.exp(-dt/0.125));S.leqE+=msw*dt;S.leqT+=dt;
+  const LF=spl(S.msF);if(S.leqT>0.5&&LF>S.max)S.max=LF;S.pkIn=Math.max(pk,S.pkIn*Math.exp(-dt/0.6));if(pk>0.989)S.clipT=ts;
+  if(ts-S.uiT>100){S.uiT=ts;const Lv=spl(S.msT);$('#splV').textContent=S.msT>1e-14?Lv.toFixed(1):'—';$('#leqV').textContent=S.leqT>0.2?spl(S.leqE/S.leqT).toFixed(1):'—';$('#maxV').textContent=isFinite(S.max)?S.max.toFixed(1):'—';
+    const pd=20*Math.log10(Math.max(S.pkIn,1e-7)),bar=$('#inBar');$('#inPk').textContent=pd>-130?L('피크 ','Peak ')+pd.toFixed(1)+' dBFS':'—';bar.style.width=clamp((pd+60)/60*100,0,100)+'%';bar.style.background=pd>-3?'var(--bad)':pd>-10?'var(--wa)':'var(--ok)';
+    $('#clip').classList.toggle('on',ts-(S.clipT||-1e9)<1500)}}
+const spl=ms=>db10(ms)+3.01+S.cal;
+function resetSpl(){S.leqE=0;S.leqT=0;S.max=-Infinity}
+
+/* ---------- 스윕 측정 ---------- */
+async function runSweep(){if(S.sweeping)return;const ctx=await ensureCtx();if(!ctx)return;
+  if($('#inSrc').value==='mic'&&!S.stream){msg(L('먼저 마이크를 연결하세요. 마이크 없이 시험하려면 입력을 "내부 루프백"으로 바꾸세요.','Connect a microphone first. To test without a mic, set Input to "Internal loopback".'),1);return}
+  genStop();const fs=S.fs,T=+$('#swT').value,f1=clamp(+$('#swF1').value||10,5,1000),f2=clamp(+$('#swF2').value||20000,1000,fs/2*0.98),lv=clamp(+$('#swLvl').value||-12,-60,0);
+  const sw=makeSweep(T,f1,f2,fs),buf=ctx.createBuffer(1,sw.length,fs);buf.copyToChannel(sw,0);const src=ctx.createBufferSource();src.buffer=buf;const g=ctx.createGain();g.gain.value=10**(lv/20);src.connect(g);g.connect(S.srcBus);
+  S.sweeping=true;$('#btnSweep').disabled=true;const lead=0.3,tail=2.0,total=lead+T+tail;recStart();src.start(ctx.currentTime+lead);const t0=performance.now();
+  await new Promise(res=>{const iv=setInterval(()=>{const el=(performance.now()-t0)/1000;$('#swProg').textContent=el<total?L(`측정 중 ${el.toFixed(1)} / ${total.toFixed(1)} s`,`Measuring ${el.toFixed(1)} / ${total.toFixed(1)} s`):L('계산 중…','Computing…');if(el>=total+0.2){clearInterval(iv);res()}},100)});
+  const chunks=await recStop();try{g.disconnect()}catch(e){}
+  const amp=10**(lv/20);for(let i=0;i<sw.length;i++)sw[i]*=amp;
+  try{let n=0;for(const c of chunks)n+=c.length;const rec=new Float32Array(n);let o=0;for(const c of chunks){rec.set(c,o);o+=c.length}
+    if(n<(T+0.5)*fs)throw new Error(L('녹음 길이가 부족합니다. 오디오가 켜져 있는지 확인하세요.','Recording is too short. Check that audio is on.'));
+    let mx=0;for(let i=0;i<n;i++){const a=Math.abs(rec[i]);if(a>mx)mx=a}
+    const h=deconv(rec,sw,f1,f2,fs),{ir,pre}=extractIR(h,fs,n),loop=$('#inSrc').value==='loop';
+    addMeas({name:L(`측정 ${S.meas.filter(m=>m.ir).length+1} (${$('#outCh').value==='LR'?'L+R':$('#outCh').value}${loop?', 루프백':''}${$('#eqOut').checked?', EQ':''})`,`Measurement ${S.meas.filter(m=>m.ir).length+1} (${$('#outCh').value==='LR'?'L+R':$('#outCh').value}${loop?', loopback':''}${$('#eqOut').checked?', EQ':''})`),ir,pre,fs});
+    const pd=20*Math.log10(mx||1e-9),note=L(`측정 완료. 입력 피크 ${pd.toFixed(1)} dBFS.`,`Measurement complete. Input peak ${pd.toFixed(1)} dBFS.`);
+    if(mx>0.98)msg(note+L(' 입력이 클리핑되었습니다. 레벨이나 마이크 게인을 낮추고 다시 측정하세요.',' The input clipped. Lower the level or mic gain and measure again.'),1);else if(pd<-50)msg(note+L(' 입력이 너무 작습니다. 레벨이나 마이크 게인을 올리세요.',' The input is too low. Raise the level or mic gain.'),1);else msg(note)}
+  catch(e){msg(L('측정 실패: ','Measurement failed: ')+e.message,1)}
+  finally{S.sweeping=false;$('#btnSweep').disabled=false;$('#swProg').textContent=''}}
+function addMeas(m){m.id=idSeq++;m.c=PAL[(S.meas.length)%PAL.length];m.vis=true;m.time=new Date().toLocaleTimeString(L('ko-KR','en-US'),{hour:'2-digit',minute:'2-digit',second:'2-digit'});S.meas.push(m);if(m.ir)S.active=m.id;renderMeas();refreshEqSrc();redraw()}
+const specCache=new Map();
+function measSpec(m,winMs){const key=m.id+'|'+winMs;if(specCache.has(key))return specCache.get(key);
+  const fs=m.fs,pre=m.pre,ir=m.ir,len=Math.min(ir.length,pre+Math.round(winMs*fs/1000)),N=Math.max(nextPow2(len),65536),re=new Float64Array(N),im=new Float64Array(N),fo=Math.max(1,Math.round((len-pre)*0.25));
+  for(let i=0;i<len;i++){let w=1;if(i<pre)w=0.5-0.5*Math.cos(Math.PI*i/pre);else if(i>=len-fo)w=0.5+0.5*Math.cos(Math.PI*(i-(len-fo))/fo);re[i]=ir[i]*w}
+  fft(re,im);const nb=N/2+1,P=new Float64Array(nb),R=new Float64Array(nb),I=new Float64Array(nb);
+  for(let k=0;k<nb;k++){const a=2*Math.PI*k*pre/N,c=Math.cos(a),s=Math.sin(a),r=re[k]*c-im[k]*s,q=re[k]*s+im[k]*c;R[k]=r;I[k]=q;P[k]=r*r+q*q}
+  const o={P,R,I,df:fs/N};if(specCache.size>40)specCache.clear();specCache.set(key,o);return o}
+function measGrid(m){if(m.db0)return{db:m.db0,ph:null};const n=+$('#swSm').value,sp=measSpec(m,+$('#swWin').value),g=binsToGrid(sp.P,sp.df,n?1/n:0,sp.R,sp.I),db=new Float64Array(G),ph=new Float64Array(G);
+  for(let i=0;i<G;i++){db[i]=isNaN(g.p[i])?NaN:db10(g.p[i])+S.cal-mc(i);ph[i]=isNaN(g.re[i])?NaN:Math.atan2(g.im[i],g.re[i])*180/Math.PI}return{db,ph}}
+function derived(m){if(m._d)return m._d;const n=m.ir.length,tms=new Float64Array(n);let mx=0;for(let i=0;i<n;i++){tms[i]=(i-m.pre)/m.fs*1000;const a=Math.abs(m.ir[i]);if(a>mx)mx=a}
+  const irN=new Float64Array(n);for(let i=0;i<n;i++)irN[i]=m.ir[i]/(mx||1);const env=envelope(m.ir);let em=0;for(let i=0;i<n;i++)if(env[i]>em)em=env[i];
+  const etc=new Float64Array(n);for(let i=0;i<n;i++)etc[i]=Math.max(-150,20*Math.log10(Math.max(env[i]/(em||1),1e-9)));return m._d={tms,irN,etc}}
+function slices(m){const n=+$('#swSm').value,key=n;if(m._s&&m._s.key===key)return m._s.v;const fs=m.fs,Ls=Math.round(0.3*fs),N=nextPow2(Ls)*2,out=[];
+  for(const off of[0,50,100,150,200,300,400]){const st=m.pre+Math.round(off*fs/1000);if(st>=m.ir.length-Ls*0.25)break;const re=new Float64Array(N),im=new Float64Array(N),h=Ls/2;
+    for(let i=0;i<Ls;i++){const j=st+i,v=j<m.ir.length?m.ir[j]:0,w=i<h?1:0.5+0.5*Math.cos(Math.PI*(i-h)/h);re[i]=v*w}fft(re,im);
+    const nb=N/2+1,P=new Float64Array(nb);for(let k=0;k<nb;k++)P[k]=re[k]*re[k]+im[k]*im[k];const g=binsToGrid(P,fs/N,n?1/n:0).p,db=new Float64Array(G);
+    for(let i=0;i<G;i++)db[i]=isNaN(g[i])?NaN:db10(g[i])+S.cal-mc(i);out.push({off,db})}
+  m._s={key,v:out};return out}
+function rt60(m){if(m._rt)return m._rt;const fs=m.fs,x=Float64Array.from(m.ir),rows=[];
+  for(const fc of[0,63,125,250,500,1000,2000,4000,8000]){if(fc&&fc*1.42>fs/2)continue;const y=fc?filtfilt(biq('BP',fc,0,1.414,fs),x):x;rows.push({label:fc?fmtF(fc)+' Hz':L('광대역','Broadband'),fc,...decay(y,fs,m.pre)})}
+  const te=Math.max(100,...rows.map(r=>r.tEndMs||0));return m._rt={rows,tmax:Math.min(2000,Math.ceil(te*1.05/50)*50)}}
+function renderRT(rt){const f=v=>v==null?'<span class="mute">—</span>':v.toFixed(2);
+  $('#rtBox').innerHTML=L(`<table><thead><tr><th>대역</th><th class="num">EDT (s)</th><th class="num">T20 (s)</th><th class="num">T30 (s)</th><th class="num">동적 범위 (dB)</th></tr></thead><tbody>${rt.rows.map(r=>`<tr><td>${esc(r.label)}</td><td class="num">${f(r.edt)}</td><td class="num">${f(r.t20)}</td><td class="num">${f(r.t30)}</td><td class="num">${r.dr!=null?r.dr.toFixed(0):'—'}</td></tr>`).join('')}</tbody></table><p class="note" style="margin:8px 10px">T20·T30은 동적 범위가 각각 35·45 dB 이상일 때만 표시합니다. 값이 비면 스윕 레벨을 올리거나 배경 소음을 줄이세요.</p>`,`<table><thead><tr><th>Band</th><th class="num">EDT (s)</th><th class="num">T20 (s)</th><th class="num">T30 (s)</th><th class="num">Dynamic range (dB)</th></tr></thead><tbody>${rt.rows.map(r=>`<tr><td>${esc(r.label)}</td><td class="num">${f(r.edt)}</td><td class="num">${f(r.t20)}</td><td class="num">${f(r.t30)}</td><td class="num">${r.dr!=null?r.dr.toFixed(0):'—'}</td></tr>`).join('')}</tbody></table><p class="note" style="margin:8px 10px">T20 and T30 are shown only when the dynamic range is at least 35 dB and 45 dB. If they are empty, raise the sweep level or lower the background noise.</p>`)}
+function shade(i,n){const a=[255,122,89],b=[70,86,98],t=n>1?i/(n-1):0;return`rgb(${a.map((v,k)=>Math.round(v+(b[k]-v)*t)).join(',')})`}
+function drawSw(){const cv=$('#cvSw'),s=S.sub,act=S.meas.find(m=>m.id===S.active);$('#rtBox').hidden=s!=='rt';for(const e of $$('#v-sw [data-for]'))e.hidden=!e.dataset.for.split(' ').includes(s);
+  if(s==='fr'||s==='ph'){const o=freqOpts('#swY0','#swY1');if(s==='ph'){o.y0=-180;o.y1=180}
+    for(const m of S.meas){if(!m.vis)continue;const g=measGrid(m);if(s==='fr')o.series.push({xs:GF,ys:g.db,c:m.c,w:m.id===S.active?2:1.3,name:m.name});else if(g.ph)o.series.push({xs:GF,ys:g.ph,c:m.c,w:1.3,name:m.name,unit:'°'})}
+    if(s==='fr')for(const t of S.traces)if(t.vis)o.series.push({xs:GF,ys:t.db,c:t.c,w:1,dash:[4,3],name:t.name});
+    if(!o.series.length)o.empty=L('측정 결과가 여기에 표시됩니다','Measurement results appear here');drawPlot(cv,o);return}
+  if(!act||!act.ir){drawPlot(cv,{log:false,x0:0,x1:1,y0:0,y1:1,series:[],noY:true,noTip:true,xFmt:()=>'',empty:L('측정 목록에서 IR이 있는 항목을 분석 대상으로 고르세요','In the measurement list, pick an item with an IR as the analysis target')});return}
+  const r=+$('#swRange').value,d=derived(act);
+  if(s==='ir')drawPlot(cv,{log:false,x0:-5,x1:r,y0:-1.05,y1:1.05,xFmt:v=>fmtN(v),series:[{xs:d.tms,ys:d.irN,c:act.c,w:1,name:act.name}],vlines:[{x:0,c:'rgba(255,255,255,.25)'}]});
+  else if(s==='etc')drawPlot(cv,{log:false,x0:-5,x1:r,y0:-80,y1:2,xFmt:v=>fmtN(v),series:[{xs:d.tms,ys:d.etc,c:act.c,w:1,name:'ETC',unit:' dB'}],vlines:[{x:0,c:'rgba(255,255,255,.25)'}]});
+  else if(s==='cs'){const sl=slices(act),o=freqOpts('#swY0','#swY1');o.x1=2000;sl.forEach((z,i)=>o.series.push({xs:GF,ys:z.db,c:shade(i,sl.length),w:i?1.25:2,name:z.off+' ms'}));drawPlot(cv,o)}
+  else if(s==='rt'){const rt=rt60(act);renderRT(rt);drawPlot(cv,{log:false,x0:0,x1:rt.tmax,y0:-60,y1:0,xFmt:v=>fmtN(v),series:rt.rows.filter(z=>z.cx).map((z,i)=>({xs:z.cx,ys:z.cy,c:i?PAL[(i-1)%PAL.length]:ACC,w:i?1.1:2,name:z.label,unit:' dB'}))})}}
+function renderMeas(){const tb=$('#measRows');if(!S.meas.length){tb.innerHTML=L('<tr><td colspan="6" class="empty">아직 측정이 없습니다. 스윕 측정을 실행하거나 IR 파일(WAV)을 불러오세요.</td></tr>','<tr><td colspan="6" class="empty">No measurements yet. Run a sweep or load an IR file (WAV).</td></tr>');return}
+  tb.innerHTML=S.meas.map(m=>L(`<tr data-id="${m.id}" class="${S.active===m.id?'sel':''}"><td><span class="dot" style="background:${m.c}"></span></td><td><input type="checkbox" data-a="vis" ${m.vis?'checked':''} aria-label="표시"></td><td>${m.ir?`<input type="radio" name="act" data-a="act" ${S.active===m.id?'checked':''} aria-label="분석 대상">`:''}</td><td><input class="nm" data-a="nm" value="${esc(m.name)}" aria-label="이름"></td><td class="num">${esc(m.time)}</td><td class="acts"><button class="mini" data-a="csv">CSV</button>${m.ir?'<button class="mini" data-a="wav">IR WAV</button>':''}<button class="mini" data-a="tr">트레이스로</button><button class="mini x" data-a="del">삭제</button></td></tr>`,`<tr data-id="${m.id}" class="${S.active===m.id?'sel':''}"><td><span class="dot" style="background:${m.c}"></span></td><td><input type="checkbox" data-a="vis" ${m.vis?'checked':''} aria-label="Show"></td><td>${m.ir?`<input type="radio" name="act" data-a="act" ${S.active===m.id?'checked':''} aria-label="Analysis target">`:''}</td><td><input class="nm" data-a="nm" value="${esc(m.name)}" aria-label="Name"></td><td class="num">${esc(m.time)}</td><td class="acts"><button class="mini" data-a="csv">CSV</button>${m.ir?'<button class="mini" data-a="wav">IR WAV</button>':''}<button class="mini" data-a="tr">To trace</button><button class="mini x" data-a="del">Delete</button></td></tr>`)).join('')}
+function avgMeas(){const vs=S.meas.filter(m=>m.vis);if(vs.length<2){msg(L('평균하려면 측정을 두 개 이상 표시하세요.','Show at least two measurements to average.'),1);return}const acc=new Float64Array(G),cnt=new Float64Array(G);
+  for(const m of vs){const d=measGrid(m).db;for(let i=0;i<G;i++)if(isFinite(d[i])){acc[i]+=10**(d[i]/10);cnt[i]++}}
+  const db0=new Float64Array(G);for(let i=0;i<G;i++)db0[i]=cnt[i]?db10(acc[i]/cnt[i]):NaN;addMeas({name:L(`평균 (${vs.length}개, 창 ${$('#swWin').value} ms)`,`Average (${vs.length} meas., window ${$('#swWin').value} ms)`),db0});msg(L('파워 평균을 만들었습니다. 평균 곡선은 만들 당시의 창·스무딩 설정으로 고정됩니다.','Created a power average. It keeps the window and smoothing settings used when it was made.'))}
+function csvOf(db,ph){const L=['Frequency(Hz),Level(dB)'+(ph?',Phase(deg)':'')];for(let i=0;i<G;i++)if(isFinite(db[i]))L.push(`${GF[i].toFixed(2)},${db[i].toFixed(2)}`+(ph?`,${isFinite(ph[i])?ph[i].toFixed(1):''}`:''));return L.join('\n')}
+const fname=s=>String(s).replace(/[^\p{L}\p{N} ._-]+/gu,' ').trim().replace(/\s+/g,' ')||L('측정','measurement');
+async function importIR(file){const ctx=await ensureCtx();if(!ctx)return;try{const buf=await ctx.decodeAudioData(await file.arrayBuffer()),d=buf.getChannelData(0),fs=buf.sampleRate;let pk=0,mv=0;for(let i=0;i<d.length;i++){const a=Math.abs(d[i]);if(a>mv){mv=a;pk=i}}
+  if(!mv)throw new Error(L('파일이 비어 있습니다','The file is empty'));const pre=Math.min(pk,Math.round(0.01*fs)),post=Math.min(d.length-pk,Math.round(3*fs)),ir=new Float32Array(pre+post);ir.set(d.subarray(pk-pre,pk+post));
+  addMeas({name:fname(file.name.replace(/\.[^.]+$/,'')),ir,pre,fs});switchView('sw');msg(L('IR 파일을 불러왔습니다.','IR file loaded.'))}catch(e){msg(L('IR 파일을 읽지 못했습니다: ','Could not read the IR file: ')+e.message,1)}}
+
+/* ---------- EQ ---------- */
+function eqCurve(){const out=new Float64Array(G),fs=S.fs;for(const b of S.bands){if(!b.on)continue;const c=biq(b.type,b.f,b.g,b.q,fs);for(let i=0;i<G;i++)if(GF[i]<fs/2)out[i]+=biqDb(c,GF[i],fs)}for(let i=0;i<G;i++)if(GF[i]>=fs/2)out[i]=NaN;return out}
+function preamp(curve){if(!$('#eqPreAuto').checked)return+$('#eqPre').value||0;let mx=0;for(let i=0;i<G;i++)if(GF[i]>=20&&GF[i]<=20000&&curve[i]>mx)mx=curve[i];return-Math.ceil(mx*10)/10}
+function eqSource(){const v=$('#eqSrc').value;if(v.startsWith('m:')){const m=S.meas.find(x=>x.id===+v.slice(2));return m?measGrid(m).db:null}if(v.startsWith('t:')){const t=S.traces.find(x=>x.id===+v.slice(2));return t?t.db:null}return null}
+function refreshEqSrc(){const sel=$('#eqSrc'),cur=sel.value;sel.innerHTML=L('<option value="">선택 안 함</option>','<option value="">None</option>')+S.meas.map(m=>L(`<option value="m:${m.id}">측정 · ${esc(m.name)}</option>`,`<option value="m:${m.id}">Measurement · ${esc(m.name)}</option>`)).join('')+S.traces.map(t=>L(`<option value="t:${t.id}">캡처 · ${esc(t.name)}</option>`,`<option value="t:${t.id}">Capture · ${esc(t.name)}</option>`)).join('');
+  if(cur&&[...sel.options].some(o=>o.value===cur))sel.value=cur;else if(S.meas.length)sel.value='m:'+(S.active||S.meas[S.meas.length-1].id);else if(S.traces.length)sel.value='t:'+S.traces[S.traces.length-1].id}
+function tShape(f){const t=+$('#tTilt').value||0,B=+$('#tBass').value||0;return t*Math.log2(f/1000)+B/(1+(f/105)**2)}
+function targetFor(src){let s=0,n=0;for(let i=0;i<G;i++){const f=GF[i];if(f>=200&&f<=2000&&isFinite(src[i])){s+=src[i]-tShape(f);n++}}const L=(n?s/n:0)+(+$('#tOff').value||0),out=new Float64Array(G);for(let i=0;i<G;i++)out[i]=tShape(GF[i])+L;return out}
+function rebuildEQ(){if(!S.ctx)return;const ctx=S.ctx;try{S.srcBus.disconnect()}catch(e){}if(S.eqPreN){try{S.eqPreN.disconnect()}catch(e){}}for(const n of S.eqN||[]){try{n.disconnect()}catch(e){}}S.eqN=[];S.eqPreN=null;
+  if(!$('#eqOut').checked){S.srcBus.connect(S.post);return}
+  S.eqPreN=ctx.createGain();let last=S.eqPreN;S.srcBus.connect(last);for(const b of S.bands){if(!b.on)continue;const f=ctx.createBiquadFilter();f.type=WA[b.type];last.connect(f);last=f;S.eqN.push(f)}last.connect(S.post);applyEQ(true)}
+function applyEQ(now){if(!S.ctx||!$('#eqOut').checked||!S.eqPreN)return;const on=S.bands.filter(b=>b.on);if(on.length!==S.eqN.length){rebuildEQ();return}const t=S.ctx.currentTime,tc=now?0.001:0.015;
+  on.forEach((b,i)=>{const f=S.eqN[i];if(f.type!==WA[b.type])f.type=WA[b.type];f.frequency.setTargetAtTime(clamp(b.f,10,S.fs/2*0.98),t,tc);f.gain.setTargetAtTime(b.g,t,tc);f.Q.setTargetAtTime(b.type==='HP'||b.type==='LP'?20*Math.log10(Math.max(b.q,0.05)):Math.max(b.q,0.05),t,tc)});
+  S.eqPreN.gain.setTargetAtTime(10**(preamp(eqCurve())/20),t,tc)}
+function renderBands(){const tb=$('#bandRows');if(!S.bands.length){tb.innerHTML=L('<tr><td colspan="7" class="empty">밴드가 없습니다. 밴드를 추가하거나 자동 EQ를 실행하세요.</td></tr>','<tr><td colspan="7" class="empty">No bands. Add a band or run Auto EQ.</td></tr>');updPre();return}
+  tb.innerHTML=S.bands.map((b,i)=>L(`<tr data-i="${i}" class="${S.selB===i?'sel':''}"><td class="num">${i+1}</td><td><input type="checkbox" data-k="on" ${b.on?'checked':''} aria-label="사용"></td><td><select data-k="type" aria-label="유형">${Object.entries(TYPES).map(([k,v])=>`<option value="${k}" ${k===b.type?'selected':''}>${v}</option>`).join('')}</select></td><td><input type="number" data-k="f" value="${b.f}" min="10" max="24000" step="1" aria-label="주파수"></td><td><input type="number" data-k="g" value="${b.g}" min="-24" max="12" step="0.1" ${gOK(b.type)?'':'disabled'} aria-label="게인"></td><td><input type="number" data-k="q" value="${b.q}" min="0.1" max="20" step="0.01" ${qOK(b.type)?'':'disabled'} aria-label="Q"></td><td><button class="mini x" data-k="del">삭제</button></td></tr>`,`<tr data-i="${i}" class="${S.selB===i?'sel':''}"><td class="num">${i+1}</td><td><input type="checkbox" data-k="on" ${b.on?'checked':''} aria-label="On"></td><td><select data-k="type" aria-label="Type">${Object.entries(TYPES).map(([k,v])=>`<option value="${k}" ${k===b.type?'selected':''}>${v}</option>`).join('')}</select></td><td><input type="number" data-k="f" value="${b.f}" min="10" max="24000" step="1" aria-label="Frequency"></td><td><input type="number" data-k="g" value="${b.g}" min="-24" max="12" step="0.1" ${gOK(b.type)?'':'disabled'} aria-label="Gain"></td><td><input type="number" data-k="q" value="${b.q}" min="0.1" max="20" step="0.01" ${qOK(b.type)?'':'disabled'} aria-label="Q"></td><td><button class="mini x" data-k="del">Delete</button></td></tr>`)).join('');updPre()}
+function updRow(i){const tr=$(`#bandRows tr[data-i="${i}"]`),b=S.bands[i];if(!tr||!b)return;tr.querySelector('[data-k=f]').value=b.f;tr.querySelector('[data-k=g]').value=b.g;tr.querySelector('[data-k=q]').value=b.q;updPre()}
+function updPre(){const c=eqCurve(),p=preamp(c);if($('#eqPreAuto').checked)$('#eqPre').value=p;$('#eqPre').disabled=$('#eqPreAuto').checked;let mx=-Infinity,mn=Infinity;for(let i=0;i<G;i++)if(GF[i]>=20&&GF[i]<=20000&&isFinite(c[i])){if(c[i]>mx)mx=c[i];if(c[i]<mn)mn=c[i]}
+  $('#preShow').textContent=S.bands.length?L(`EQ 곡선 범위 ${mn.toFixed(1)} ~ ${mx.toFixed(1)} dB, 프리앰프 ${p.toFixed(1)} dB (부스트가 있으면 클리핑을 막기 위해 프리앰프로 낮춥니다)`,`EQ curve range ${mn.toFixed(1)} to ${mx.toFixed(1)} dB, preamp ${p.toFixed(1)} dB (when bands boost, the preamp lowers the level to prevent clipping)`):''}
+function drawEQ(){const cv=$('#cvEq'),src=eqSource(),curve=eqCurve(),o=freqOpts('#eqY0','#eqY1');o.y2={lo:-24,hi:12};
+  if(src){const tgt=targetFor(src),pred=new Float64Array(G);for(let i=0;i<G;i++)pred[i]=src[i]+curve[i];
+    o.series.push({xs:GF,ys:src,c:'#4fc3f7',w:1.25,name:L('측정','Measured')},{xs:GF,ys:tgt,c:'#e8eaec',w:1.25,dash:[6,4],alpha:.7,name:L('목표','Target')},{xs:GF,ys:pred,c:ACC,w:2,name:L('EQ 적용 예측','Predicted with EQ')})}
+  else o.empty=L('EQ 대상 측정을 고르면 측정·목표·예측 곡선이 표시됩니다','Pick an EQ target measurement to show the measured, target and predicted curves');
+  o.series.push({xs:GF,ys:curve,c:EQC,w:2,axis2:true,name:L('EQ 곡선','EQ curve'),unit:' dB'});
+  o.after=(g,mp)=>{S.bands.forEach((b,i)=>{if(b.f<20||b.f>20000)return;const x=mp.X(b.f),gv=gOK(b.type)?b.g:biqDb(biq(b.type,b.f,b.g,b.q,S.fs),b.f,S.fs),y=mp.Y2(clamp(gv,-24,12));
+    g.beginPath();g.arc(x,y,S.selB===i?8:6.5,0,Math.PI*2);g.fillStyle=b.on?(S.selB===i?EQC:'#2a2015'):'#22262a';g.fill();g.lineWidth=1.5;g.strokeStyle=b.on?EQC:'#5d666f';g.stroke();
+    g.fillStyle=S.selB===i?'#1b1208':'#f2d9ad';g.font='600 10px "IBM Plex Sans KR",system-ui,sans-serif';g.textAlign='center';g.fillText(String(i+1),x,y+0.5)})};
+  drawPlot(cv,o)}
+function eqChanged(i,struct){if(struct){renderBands();rebuildEQ()}else{if(i!=null)updRow(i);else updPre();applyEQ()}drawEQ();clearTimeout(eqChanged.t);eqChanged.t=setTimeout(save,300)}
+function runAutoEQ(){const src=eqSource();if(!src){msg(L('먼저 EQ 대상 측정을 고르세요.','Pick an EQ target measurement first.'),1);return}const tgt=targetFor(src),f0=clamp(+$('#aeF0').value||20,10,20000),f1=clamp(+$('#aeF1').value||300,f0*1.2,20000);
+  const bands=DSP.autoEQ(src,tgt,f0,f1,clamp(+$('#aeN').value||6,1,12),clamp(+$('#aeMax').value||12,1,24),S.fs);
+  if(!bands.length){msg(L('지정한 범위에 목표 곡선보다 1 dB 이상 높은 피크가 없습니다.','No peak in this range is more than 1 dB above the target curve.'));return}S.bands=bands;S.selB=null;eqChanged(null,true);msg(L(`피크 컷 필터 ${bands.length}개를 만들었습니다. 딥은 보정하지 않았습니다.`,`Created ${bands.length} peak-cut filters. Dips were left uncorrected.`))}
+const PRESETS={flat:[0,0],tilt:[-0.8,0],house:[-0.8,4]};
+
+/* ---------- 룸 모드 ---------- */
+function roomCalc(){const L=+$('#rL').value,W=+$('#rW').value,H=+$('#rH').value,T=+$('#rTemp').value||20,rt=Math.max(+$('#rRT').value||0.4,0.05),d=+$('#rD').value,fmax=clamp(+$('#rFmax').value||200,40,500);
+  if(!(L>0&&W>0&&H>0))return null;const c=331.3+0.606*T,V=L*W*H,s=[L,W,H].sort((a,b)=>a-b);
+  return{L,W,H,c,V,fsch:2000*Math.sqrt(rt/V),modes:roomModes(L,W,H,c,fmax),sbir:d>0?c/(4*d):null,lp:0.38*L,ratio:`1 : ${(s[1]/s[0]).toFixed(2)} : ${(s[2]/s[0]).toFixed(2)}`,fmax}}
+function modeLines(){if(!$('#showModes').checked)return[];const r=roomCalc();if(!r)return[];const out=[];
+  for(const m of roomModes(r.L,r.W,r.H,r.c,300))if(m.t===1){const ax=m.a?'L':m.b?'W':'H',n=m.a||m.b||m.d;out.push({x:m.f,c:'rgba(255,207,92,.5)',label:ax+n})}
+  if(r.sbir)out.push({x:r.sbir,c:'rgba(255,92,108,.6)',label:'SBIR'});return out}
+function renderRoom(){const r=roomCalc();if(!r){$('#roomCards').innerHTML=L('<div class="kv"><span>치수를 확인하세요</span></div>','<div class="kv"><span>Check the room dimensions</span></div>');return}
+  const ax=r.modes.filter(m=>m.t===1),first=k=>{const m=ax.find(z=>(k==='L'?z.a:k==='W'?z.b:z.d)===1);return m?m.f.toFixed(1):'—'};
+  $('#roomCards').innerHTML=[[r.V.toFixed(1)+' m³',L('부피','Volume')],[r.fsch.toFixed(0)+' Hz',L('슈뢰더 주파수','Schroeder frequency')],[r.sbir?r.sbir.toFixed(0)+' Hz':'—',L('앞벽 간섭(SBIR) 딥','Front-wall (SBIR) dip')],[r.lp.toFixed(2)+' m',L('청취 위치 (앞벽에서 38%)','Listening position (38% from front wall)')],[`${first('L')} / ${first('W')} / ${first('H')}`,L('첫 축 모드 L / W / H (Hz)','First axial mode L / W / H (Hz)')],[r.ratio,L('치수 비율','Dimension ratio')]].map(([v,k])=>`<div class="kv"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
+  const TN=['',L('축','Axial'),L('접선','Tangential'),L('경사','Oblique')];
+  $('#modeRows').innerHTML=r.modes.length?r.modes.map(m=>{const near=m.t===1&&ax.some(z=>z!==m&&Math.abs(z.f-m.f)/m.f<0.05);return`<tr><td class="num">${m.f.toFixed(1)}</td><td>${TN[m.t]}</td><td class="num" style="text-align:left">${m.a}, ${m.b}, ${m.d}</td><td class="num" style="text-align:left">${(r.c/m.f).toFixed(2)}</td><td>${near?L('<span style="color:var(--wa)">다른 축 모드와 5% 이내로 겹침</span>','<span style="color:var(--wa)">Within 5% of another axial mode</span>'):m.f<r.fsch?'':L('<span class="mute">슈뢰더 주파수 위</span>','<span class="mute">Above Schroeder frequency</span>')}</td></tr>`}).join(''):L('<tr><td colspan="5" class="empty">범위 안에 모드가 없습니다</td></tr>','<tr><td colspan="5" class="empty">No modes in this range</td></tr>');
+  const COL=['','#ff7a59','#4fc3f7','#8b96a0'],HT=[0,0.92,0.62,0.38];
+  drawPlot($('#cvRoom'),{log:true,x0:15,x1:r.fmax,y0:0,y1:1,noY:true,noTip:true,xFmt:fmtF,series:[],vlines:[{x:r.fsch,c:'#ffcf5c',label:L('슈뢰더','Schroeder'),solid:true}],
+    after:(g,mp)=>{for(const m of r.modes.slice().sort((a,b)=>b.t-a.t)){const x=Math.round(mp.X(m.f))+.5;g.strokeStyle=COL[m.t];g.lineWidth=m.t===1?2:1.3;g.beginPath();g.moveTo(x,mp.Y(0));g.lineTo(x,mp.Y(HT[m.t]));g.stroke()}}})}
+
+/* ---------- 보기 전환 ---------- */
+function switchView(v){S.view=v;for(const t of $$('.tab'))t.setAttribute('aria-selected',String(t.dataset.v===v));for(const s of $$('.view'))s.hidden=s.id!=='v-'+v;try{history.replaceState(null,'','#'+v)}catch(e){}redraw()}
+function redraw(){if(S.view==='rta')drawRTA();else if(S.view==='sw')drawSw();else if(S.view==='eq')drawEQ();else if(S.view==='room')renderRoom()}
+
+/* ---------- 이벤트 ---------- */
+$('#btnAudio').addEventListener('click',async()=>{if(S.ctx&&S.ctx.state==='running'){genStop();await S.ctx.suspend();engineChip()}else{await ensureCtx()}});
+$('#btnMic').addEventListener('click',micConnect);
+$('#inDev').addEventListener('change',()=>{if(S.stream)micConnect()});
+$('#inSrc').addEventListener('change',()=>{setInputSource();if($('#inSrc').value==='mic'&&!S.stream)msg(L('마이크 연결 버튼을 눌러 입력을 연결하세요.','Press Connect mic to connect the input.'))});
+$('#outCh').addEventListener('change',setRoute);
+$('#muteLoop').addEventListener('change',setInputSource);
+for(const t of $$('.tab'))t.addEventListener('click',()=>{switchView(t.dataset.v);tabTour(t.dataset.v)});
+for(const b of $$('.sub'))b.addEventListener('click',()=>{S.sub=b.dataset.s;for(const x of $$('.sub'))x.setAttribute('aria-selected',String(x===b));drawSw()});
+$('#fftSize').addEventListener('change',setupAnalyser);
+for(const id of['#rtaAvg','#rtaSm','#rtaDisp','#rtaTilt','#rtaPeak'])$(id).addEventListener('change',()=>{resetAvg();if(S.paused&&S.avg){computeRTA();drawRTA()}});
+for(const id of['#rtaY0','#rtaY1'])$(id).addEventListener('input',drawRTA);
+$('#btnPause').addEventListener('click',togglePause);
+function togglePause(){S.paused=!S.paused;$('#btnPause').textContent=S.paused?L('다시 시작','Resume'):L('일시정지','Pause');$('#btnPause').classList.toggle('on',S.paused)}
+$('#btnReset').addEventListener('click',()=>{resetAvg();msg(L('평균과 피크 홀드를 초기화했습니다.','Average and peak hold reset.'))});
+$('#btnCap').addEventListener('click',capture);
+$('#btnRtaAuto').addEventListener('click',()=>S.rta&&S.rta.bars?(()=>{const v=S.rta.bars.map(b=>b.v).filter(isFinite);if(!v.length)return;const top=Math.ceil((Math.max(...v)+6)/5)*5;$('#rtaY1').value=top;$('#rtaY0').value=top-60;save();drawRTA()})():autoRange([S.rta?S.rta.db:[],...S.traces.filter(t=>t.vis).map(t=>t.db)],'#rtaY0','#rtaY1',70));
+$('#traceList').addEventListener('input',e=>{const el=e.target.closest('[data-a]'),id=+e.target.closest('.trc').dataset.id,t=S.traces.find(x=>x.id===id);if(!t||!el)return;if(el.dataset.a==='vis'){t.vis=el.checked;redraw()}else if(el.dataset.a==='nm'){t.name=el.value;refreshEqSrc()}});
+$('#traceList').addEventListener('click',e=>{const el=e.target.closest('button[data-a]');if(!el)return;const id=+el.closest('.trc').dataset.id,t=S.traces.find(x=>x.id===id);if(!t)return;
+  if(el.dataset.a==='del'){S.traces=S.traces.filter(x=>x!==t);renderTraces();refreshEqSrc();redraw()}else if(el.dataset.a==='csv')saveFile(fname(t.name)+'.csv',csvOf(t.db),'text/csv')});
+/* 신호 발생기 */
+$('#btnGen').addEventListener('click',toggleGen);
+$('#genType').addEventListener('change',()=>{genUI();if(S.gen)genStart()});
+$('#genBand').addEventListener('change',()=>{if(S.gen&&S.gen.type==='band')genStart()});
+$('#genFreq').addEventListener('input',()=>{if(S.gen&&S.gen.type==='sine')S.gen.src.frequency.setTargetAtTime(clamp(+$('#genFreq').value||1000,10,S.fs/2*0.98),S.ctx.currentTime,0.01)});
+$('#genLvl').addEventListener('input',()=>{genUI();if(S.gen)S.gen.g.gain.setTargetAtTime(10**(lvl()/20),S.ctx.currentTime,0.02)});
+$('#eqOut').addEventListener('change',()=>{rebuildEQ();msg($('#eqOut').checked?L('출력에 EQ를 적용합니다.','EQ is now applied to the output.'):L('출력 EQ를 껐습니다.','Output EQ turned off.'))});
+/* SPL */
+for(const s of['#splW','#splT'])$(s).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;segSet(s,b.dataset.v);if(s==='#splW'){$('#splU').textContent=`dB(${b.dataset.v})`;resetSpl()}save()});
+$('#btnSplReset').addEventListener('click',resetSpl);
+$('#calOff').addEventListener('input',()=>{const v=+$('#calOff').value;if(isFinite(v)){S.cal=v;specCache.clear();for(const m of S.meas){m._s=null}save();if(S.view!=='rta')redraw()}});
+$('#btnCal').addEventListener('click',()=>{if(!S.ctx||!(S.msT>1e-14)){msg(L('입력 신호가 있을 때 교정하세요. 핑크 노이즈를 재생하고 기준 소음계 값을 입력합니다.','Calibrate while there is an input signal: play pink noise and enter the reference meter reading.'),1);return}const k=+$('#calKnown').value;if(!isFinite(k))return;
+  S.cal=+(k-(db10(S.msT)+3.01)).toFixed(2);$('#calOff').value=S.cal;specCache.clear();for(const m of S.meas)m._s=null;resetSpl();save();msg(L(`교정했습니다. 교정 오프셋 ${S.cal} dB`,`Calibrated. Offset ${S.cal} dB`))});
+$('#calFile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const pts=parseCal(await f.text());if(pts.length<3){msg(L('교정 파일에서 주파수·dB 값을 찾지 못했습니다.','No frequency/dB values were found in the calibration file.'),1);return}
+  S.micPts=pts;S.micGrid=calToGrid(pts);specCache.clear();for(const m of S.meas)m._s=null;calUI(f.name);save();redraw();msg(L(`마이크 교정 파일을 적용했습니다 (${pts.length}개 지점).`,`Mic calibration file applied (${pts.length} points).`))});
+$('#btnCalClear').addEventListener('click',()=>{S.micPts=null;S.micGrid=null;specCache.clear();for(const m of S.meas)m._s=null;calUI();save();redraw()});
+function calUI(name){const on=!!S.micGrid;$('#calStat').textContent=on?L(`적용 중: ${name||'저장된 교정'} · ${S.micPts.length}개 지점, ${fmtF(S.micPts[0][0])}–${fmtF(S.micPts[S.micPts.length-1][0])} Hz`,`Active: ${name||'saved calibration'} · ${S.micPts.length} points, ${fmtF(S.micPts[0][0])}–${fmtF(S.micPts[S.micPts.length-1][0])} Hz`):L('교정 파일 없음','No calibration file');$('#btnCalClear').hidden=!on}
+/* 스윕 */
+$('#btnSweep').addEventListener('click',runSweep);
+$('#irFile').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)importIR(f)});
+for(const id of['#swWin','#swSm','#swRange'])$(id).addEventListener('change',()=>{drawSw();if(S.view==='eq')drawEQ()});
+for(const id of['#swY0','#swY1'])$(id).addEventListener('input',drawSw);
+$('#btnSwAuto').addEventListener('click',()=>{const arrs=S.sub==='cs'?(()=>{const a=S.meas.find(m=>m.id===S.active);return a&&a.ir?slices(a).map(z=>z.db):[]})():S.meas.filter(m=>m.vis).map(m=>measGrid(m).db);autoRange(arrs,'#swY0','#swY1',S.sub==='cs'?50:60)});
+$('#btnAvgMeas').addEventListener('click',avgMeas);
+$('#measRows').addEventListener('input',e=>{const el=e.target.closest('[data-a]');if(!el)return;const id=+e.target.closest('tr').dataset.id,m=S.meas.find(x=>x.id===id);if(!m)return;
+  if(el.dataset.a==='vis'){m.vis=el.checked;drawSw()}else if(el.dataset.a==='nm'){m.name=el.value;refreshEqSrc()}else if(el.dataset.a==='act'){S.active=id;for(const tr of $$('#measRows tr'))tr.classList.toggle('sel',+tr.dataset.id===id);drawSw()}});
+$('#measRows').addEventListener('click',e=>{const el=e.target.closest('button[data-a]');if(!el)return;const id=+el.closest('tr').dataset.id,m=S.meas.find(x=>x.id===id);if(!m)return;const a=el.dataset.a;
+  if(a==='del'){S.meas=S.meas.filter(x=>x!==m);if(S.active===id){const n=S.meas.filter(x=>x.ir).pop();S.active=n?n.id:null}renderMeas();refreshEqSrc();drawSw()}
+  else if(a==='csv'){const g=measGrid(m);saveFile(fname(m.name)+'.csv',csvOf(g.db,g.ph),'text/csv')}
+  else if(a==='wav')saveFile(fname(m.name)+' IR.wav',wav32(m.ir,m.fs),'audio/wav');
+  else if(a==='tr'){const g=measGrid(m),n=S.traces.length+1;S.traces.push({id:idSeq++,name:m.name,db:Float64Array.from(g.db),c:PAL[(n+3)%PAL.length],vis:true});renderTraces();refreshEqSrc();msg(L('트레이스로 복사했습니다. 실시간 분석 그래프에 겹쳐 볼 수 있습니다.','Copied to a trace. You can overlay it on the live analysis graph.'))}});
+/* EQ */
+$('#eqSrc').addEventListener('change',drawEQ);
+$('#tPreset').addEventListener('change',()=>{const p=PRESETS[$('#tPreset').value];if(p){$('#tTilt').value=p[0];$('#tBass').value=p[1]}save();drawEQ()});
+for(const id of['#tTilt','#tBass'])$(id).addEventListener('input',()=>{$('#tPreset').value='custom';drawEQ()});
+for(const id of['#tOff','#eqY0','#eqY1'])$(id).addEventListener('input',drawEQ);
+$('#btnEqAuto').addEventListener('click',()=>{const s=eqSource();autoRange(s?[s]:[],'#eqY0','#eqY1',60)});
+$('#btnAuto').addEventListener('click',runAutoEQ);
+$('#eqPreAuto').addEventListener('change',()=>eqChanged());$('#eqPre').addEventListener('input',()=>eqChanged());
+$('#btnAddBand').addEventListener('click',()=>{if(S.bands.length>=12){msg(L('밴드는 최대 12개입니다.','Up to 12 bands are allowed.'),1);return}S.bands.push({on:true,type:'PK',f:100,g:-3,q:2});S.selB=S.bands.length-1;eqChanged(null,true)});
+$('#btnClearEQ').addEventListener('click',()=>{if(!S.bands.length)return;S.undoBands=S.bands;S.bands=[];S.selB=null;eqChanged(null,true);msg(L('모든 밴드를 지웠습니다. Ctrl+Z로 되돌릴 수 있습니다.','Cleared all bands. Press Ctrl+Z to undo.'))});
+$('#bandRows').addEventListener('input',e=>{const el=e.target.closest('[data-k]'),tr=e.target.closest('tr');if(!el||!tr)return;const i=+tr.dataset.i,b=S.bands[i];if(!b)return;const k=el.dataset.k;
+  if(k==='on'){b.on=el.checked;eqChanged(i,true);return}if(k==='type'){b.type=el.value;if(b.type==='HP'||b.type==='LP')b.q=0.71;eqChanged(i,true);return}
+  const v=+el.value;if(!isFinite(v)||el.value==='')return;if(k==='f')b.f=clamp(Math.round(v),10,Math.floor(S.fs/2*0.98));else if(k==='g')b.g=clamp(v,-24,12);else if(k==='q')b.q=clamp(v,0.1,20);S.selB=i;eqChanged(null,false)});
+$('#bandRows').addEventListener('click',e=>{const tr=e.target.closest('tr[data-i]');if(!tr)return;const i=+tr.dataset.i;if(e.target.closest('[data-k=del]')){S.bands.splice(i,1);S.selB=null;eqChanged(null,true);return}if(S.selB!==i){S.selB=i;for(const r of $$('#bandRows tr'))r.classList.toggle('sel',+r.dataset.i===i);drawEQ()}});
+(()=>{const cv=$('#cvEq');const hit=(e)=>{const mp=cv._map;if(!mp||!mp.Y2)return-1;const r=cv.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;let best=-1,bd=14;
+    S.bands.forEach((b,i)=>{const gv=gOK(b.type)?b.g:biqDb(biq(b.type,b.f,b.g,b.q,S.fs),b.f,S.fs),d=Math.hypot(mp.X(b.f)-px,mp.Y2(clamp(gv,-24,12))-py);if(d<bd){bd=d;best=i}});return best};
+  cv.addEventListener('pointerdown',e=>{const i=hit(e);if(i<0)return;S.drag=i;S.selB=i;cv.setPointerCapture(e.pointerId);for(const r of $$('#bandRows tr'))r.classList.toggle('sel',+r.dataset.i===i);drawEQ();e.preventDefault()});
+  cv.addEventListener('pointermove',e=>{if(S.drag==null){cv.style.cursor=hit(e)>=0?'grab':'crosshair';return}const mp=cv._map,r=cv.getBoundingClientRect(),b=S.bands[S.drag];if(!b)return;
+    b.f=Math.round(clamp(mp.Xi(e.clientX-r.left),10,S.fs/2*0.98));if(gOK(b.type))b.g=Math.round(clamp(mp.Y2i(e.clientY-r.top),-24,12)*10)/10;eqChanged(S.drag,false)});
+  const up=e=>{if(S.drag==null)return;S.drag=null;try{cv.releasePointerCapture(e.pointerId)}catch(_){}save()};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+  cv.addEventListener('wheel',e=>{const i=hit(e);if(i<0)return;e.preventDefault();const b=S.bands[i];if(!qOK(b.type))return;b.q=Math.round(clamp(b.q*(e.deltaY<0?1.1:1/1.1),0.1,20)*100)/100;S.selB=i;eqChanged(i,false)},{passive:false})})();
+/* 룸 */
+for(const id of['#rL','#rW','#rH','#rTemp','#rRT','#rD','#rFmax'])$(id).addEventListener('input',renderRoom);
+$('#showModes').addEventListener('change',()=>{save();renderRoom()});
+/* 키보드 */
+document.addEventListener('keydown',e=>{if(T.on||!$('#langGate').hidden)return;if((e.ctrlKey||e.metaKey)&&e.key==='z'&&S.undoBands&&!e.target.closest('input,select,textarea')){S.bands=S.undoBands;S.undoBands=null;eqChanged(null,true);msg(L('EQ 밴드를 되돌렸습니다.','EQ bands restored.'));return}
+  if(e.target.closest('input,select,textarea,button')||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.code==='Space'){e.preventDefault();toggleGen()}else if(e.key==='f'||e.key==='F')capture();else if(e.key==='p'||e.key==='P')togglePause()});
+document.addEventListener('change',e=>{if(e.target.hasAttribute&&e.target.hasAttribute('data-save'))save()});
+for(const f of $$('.fig'))attachReadout(f);
+const ro=new ResizeObserver(()=>redraw());for(const f of $$('.fig'))ro.observe(f);
+
+/* ---------- 둘러보기 (탭별) ---------- */
+const TOURS={
+main:[
+ {t:['SOUND FOH 둘러보기','Welcome to SOUND FOH'],b:['공통 기능과 실시간 분석을 먼저 소개할게요. 스윕 측정·EQ·룸 모드 탭은 처음 열 때 따로 소개합니다. 다음 버튼이나 키보드 ← →로 넘기고, 언제든 건너뛸 수 있습니다.','First, a quick look at the shared controls and live analysis. The Sweep, EQ and Room modes tabs get their own tour the first time you open them. Use Next or the ← → keys, and skip at any time.']},
+ {sel:['#btnAudio','#engChip'],t:['오디오 켜기','Start audio'],b:['모든 측정은 여기서 시작합니다. 켜면 옆에 샘플레이트와 출력 지연이 표시됩니다.','Every measurement starts here. Once audio is on, the sample rate and output latency appear next to it.']},
+ {sel:['#inSrc','#inDev','#btnMic'],t:['입력과 마이크','Input and microphone'],b:['측정 마이크를 고르고 마이크 연결을 누릅니다. 마이크 없이 시험하려면 입력을 내부 루프백으로 바꾸세요.','Pick the measurement mic and press Connect mic. To test without a mic, set Input to Internal loopback.']},
+ {sel:['#outCh'],t:['출력 채널','Output channel'],b:['신호를 왼쪽(L), 오른쪽(R), 양쪽 중 어디로 보낼지 정합니다. 스피커를 한 대씩 잴 때 씁니다.','Choose whether the signal goes to the left (L), right (R) or both speakers. Use it to measure one speaker at a time.']},
+ {sel:['.tabs'],t:['작업 화면','Work tabs'],b:['실시간 분석, 스윕 측정, EQ, 룸 모드, 사용 방법의 다섯 화면이 있습니다. 다른 탭을 처음 열면 그 탭의 소개가 이어서 나옵니다.','There are five tabs: Live analysis, Sweep, EQ, Room modes and How to use. Each other tab shows its own tour the first time you open it.']},
+ {view:'rta',sel:['#v-rta .bar'],t:['실시간 분석 설정','Live analysis settings'],b:['FFT 크기가 클수록 저음 해상도가 좋아지고, 평균은 출렁임을 줄입니다. 스무딩은 곡선을 다듬는 정도이고, 표시에서 곡선과 1/3 옥타브 막대를 고릅니다.','A larger FFT size gives finer bass resolution; averaging steadies the trace. Smoothing sets how much the curve is evened out, and Display switches between a curve and 1/3-octave bars.']},
+ {view:'rta',sel:['#rtaTilt','#rtaPeak'],t:['핑크 보정·피크 홀드','Pink compensation & peak hold'],b:['핑크 보정을 켜면 핑크 노이즈를 틀었을 때 평탄한 시스템이 평평한 선으로 보입니다. 피크 홀드는 가장 높았던 값을 남겨 둡니다.','With pink compensation on, a flat system playing pink noise shows as a flat line. Peak hold keeps the highest level reached.']},
+ {view:'rta',sel:['#btnRtaAuto','#btnPause','#btnReset','#btnCap'],t:['범위·일시정지·캡처','Range, pause & capture'],b:['자동 범위는 세로축을 곡선에 맞춥니다. 캡처(F 키)는 지금 곡선을 저장해 다음 측정과 겹쳐 보거나 EQ 대상으로 쓸 수 있게 합니다.','Auto range fits the vertical axis to the trace. Capture (F key) stores the current curve so you can overlay it later or use it as the EQ target.']},
+ {view:'rta',sel:['#figRta'],t:['그래프 읽기','Reading the graph'],b:['그래프 위에 마우스를 올리면 주파수와 값이 보입니다. 캡처한 곡선은 그래프 아래 목록에서 켜고 끄거나 이름을 바꿉니다.','Hover over the graph to read frequency and level. Captured curves appear below the graph, where you can show, hide or rename them.']},
+ {sel:['#cardGen'],t:['신호 발생기','Signal generator'],b:['핑크·화이트 노이즈, 대역 노이즈, 사인파를 냅니다. 처음엔 레벨을 낮게 두고 재생하세요. Space 키로도 재생·정지됩니다.','Plays pink or white noise, band-limited noise or a sine wave. Start with a low level. Space also plays and stops the signal.']},
+ {sel:['#cardSpl'],t:['SPL 미터','SPL meter'],b:['지금 소리의 크기를 dB로 보여 줍니다. Leq는 평균, 최대(Fast)는 가장 컸던 순간입니다.','Shows the current sound level in dB. Leq is the average; Max (Fast) is the loudest moment.']},
+ {sel:['#splW','#splT'],t:['A·C·Z와 Fast·Slow','A/C/Z and Fast/Slow'],b:['A·C·Z는 소음계 국제 표준(IEC 61672)의 주파수 가중치입니다. A는 사람 귀처럼 저음을 깎고, C는 저음까지 반영해 튜닝에 권장하며, Z는 보정이 없습니다. Fast·Slow는 반응 속도로, 레벨을 읽을 땐 Slow가 안정적입니다.','A, C and Z are the frequency weightings of the sound level meter standard IEC 61672. A follows the ear and cuts bass, C keeps the bass and is recommended for tuning, and Z applies no weighting. Fast and Slow set the response time; Slow is steadier for reading levels.']},
+ {sel:['#calOff','#calKnown','#btnCal'],t:['SPL 교정','SPL calibration'],b:['실제 소음계 값을 기준 SPL에 넣고 현재 값으로 교정을 누르면, SPL 미터와 그래프의 dB가 실제 음압에 맞춰집니다.','Enter a reference sound level meter reading as Reference SPL and press Calibrate to current. The SPL meter and the graphs then show true sound pressure level.']},
+ {sel:['#cardIn'],t:['입력 레벨','Input level'],b:['마이크 입력의 크기입니다. -30 ~ -10 dBFS 사이가 적당하고, 클리핑이 켜지면 볼륨이나 마이크 게인을 낮추세요.','The microphone input level. Aim for -30 to -10 dBFS; if Clip lights up, lower the volume or mic gain.']},
+ {sel:['#cardMic'],t:['마이크 교정 파일','Mic calibration file'],b:['측정 마이크의 교정 파일(.txt, .cal)을 불러오면 마이크 자체의 오차를 빼고 측정합니다.','Load your measurement mic\'s calibration file (.txt, .cal) to remove the mic\'s own deviation from every measurement.']},
+ {sel:['#btnTour','#btnLang'],t:['준비 끝','You\'re ready'],b:['둘러보기는 지금 탭의 소개를 다시 보여 줍니다. 옆 버튼으로 언어를 바꿀 수 있고, 측정 순서는 사용 방법 탭에 있습니다.','Tour replays the tour for the current tab. The button next to it switches the language, and the How to use tab lists the measurement steps.']}],
+sw:[
+ {t:['스윕 측정','Sweep measurement'],b:['스윕 신호를 재생하고 녹음해 임펄스 응답을 계산합니다. 그 하나의 측정으로 주파수 응답, 위상, 반사, 잔향까지 볼 수 있습니다.','Plays and records a sine sweep and computes the impulse response. That one measurement gives frequency response, phase, reflections and reverberation.']},
+ {sel:['#v-sw .bar'],t:['스윕 설정과 측정','Sweep settings'],b:['길이가 길수록 잡음에 강하고, 레벨은 클리핑이 없는 선에서 높게 둡니다. 측정 시작을 누르면 출력 채널로 스윕이 나갑니다. 다른 프로그램의 IR(WAV)도 불러올 수 있습니다.','Longer sweeps reject noise better; keep the level high but below clipping. Measure plays the sweep on the selected output channel. You can also load an IR (WAV) from other software.']},
+ {sel:['#v-sw .subs'],t:['보기 전환','Views'],b:['주파수 응답, 위상, 임펄스 응답, ETC(반사 시간), 감쇠 슬라이스(주파수별 여운), RT60(대역별 잔향 시간)을 고릅니다.','Choose frequency response, phase, impulse response, ETC (reflection timing), decay slices (ringing by frequency) or RT60 (reverb time per band).']},
+ {pre:()=>{if(S.sub!=='fr')$('.sub[data-s=fr]').click()},sel:['#swWin','#swSm'],t:['창 길이·스무딩','Window & smoothing'],b:['긴 창(300 ms 이상)은 방이 포함된 응답, 짧은 창(5~20 ms)은 반사 전 스피커 자체의 응답입니다. 스무딩이 작을수록 좁은 피크·딥까지 보입니다.','A long window (300 ms or more) includes the room; a short one (5–20 ms) shows the speaker before reflections. Less smoothing reveals narrower peaks and dips.']},
+ {sel:['#figSw'],t:['결과 그래프','Result graph'],b:['표시한 측정이 겹쳐 보입니다. 마우스를 올리면 주파수와 값을 읽을 수 있습니다.','Shown measurements are overlaid here. Hover to read frequency and level.']},
+ {sel:['#measRows','#btnAvgMeas'],t:['측정 목록','Measurement list'],b:['표시는 그래프에 겹칠 측정, 분석은 임펄스·ETC·감쇠·RT60을 계산할 측정입니다. CSV·IR WAV로 내보내고, 여러 위치를 잰 뒤 표시한 측정 평균으로 합칩니다.','Show picks what is overlaid; Analyze picks the measurement used for impulse, ETC, decay and RT60. Export to CSV or IR WAV, and merge several positions with Average shown measurements.']}],
+eq:[
+ {t:['EQ','EQ'],b:['측정 곡선을 목표 곡선에 맞추는 필터를 만듭니다. 배치와 흡음을 먼저 고친 뒤, 남은 저음 피크를 다듬는 데 쓰세요.','Build filters that bring the measured curve toward a target. Fix placement and treatment first, then use EQ to trim the bass peaks that remain.']},
+ {sel:['#v-eq .bar'],t:['대상과 목표 곡선','Target measurement & curve'],b:['EQ를 만들 측정을 고르고 목표 곡선을 정합니다. 기울기는 고음으로 갈수록 내려가는 정도, 저역 셸프는 저음을 얼마나 높일지입니다.','Pick the measurement to correct and set the target curve. Tilt sets how much the target falls toward the treble; bass shelf sets how much the bass is raised.']},
+ {sel:['#aeF0','#aeN','#aeMax','#btnAuto'],t:['자동 EQ','Auto EQ'],b:['정한 범위에서 목표보다 높은 피크만 찾아 컷 필터를 만듭니다. 딥은 위상 상쇄인 경우가 많아 올리지 않습니다.','Finds peaks above the target within the range and creates cut filters. Dips are left alone because they are usually phase cancellations.']},
+ {sel:['#eqPreAuto','#eqPre'],t:['프리앰프','Preamp'],b:['부스트 필터가 있으면 클리핑이 나지 않도록 전체 레벨을 그만큼 낮춥니다.','When a band boosts, the preamp lowers the overall level by the same amount to prevent clipping.']},
+ {sel:['#figEq'],t:['EQ 그래프','EQ graph'],b:['파란 선은 측정, 흰 점선은 목표, 주황 선은 EQ를 적용한 예측, 노란 선은 EQ 곡선(오른쪽 축)입니다. 번호 점을 끌어 주파수·게인을, 휠로 Q를 바꿉니다.','Blue is measured, dashed white is the target, orange is the prediction with EQ, and yellow is the EQ curve (right axis). Drag a numbered point to set frequency and gain; use the wheel for Q.']},
+ {sel:['#bandRows','#btnAddBand','#btnClearEQ'],t:['필터 밴드','Filter bands'],b:['밴드마다 유형·주파수·게인·Q를 숫자로 정확히 넣을 수 있습니다. 모두 지우기는 Ctrl+Z로 되돌립니다.','Enter type, frequency, gain and Q exactly for each band. Clear all can be undone with Ctrl+Z.']},
+ {sel:['#eqOut'],t:['출력에 EQ 적용','Apply EQ to output'],b:['켜면 핑크 노이즈와 스윕에 이 EQ가 걸립니다. 켠 채로 다시 측정해 결과를 확인하세요.','When on, pink noise and sweeps play through this EQ. Leave it on and measure again to verify the result.']}],
+room:[
+ {t:['룸 모드','Room modes'],b:['방 치수로 저음이 뭉치거나 빠지는 주파수를 미리 계산합니다. 측정 전에 문제 후보를 알아 두면 결과를 해석하기 쉽습니다.','Predicts from the room dimensions where bass will pile up or drop out. Knowing the candidates before measuring makes the results easier to read.']},
+ {sel:['#v-room .bar'],t:['방 정보 입력','Room inputs'],b:['길이·폭·높이와 온도, RT60, 스피커–앞벽 거리를 넣습니다. 온도는 음속, RT60은 슈뢰더 주파수, 앞벽 거리는 앞벽 간섭(SBIR) 딥 계산에 쓰입니다.','Enter length, width, height, temperature, RT60 and the speaker-to-front-wall distance. Temperature sets the speed of sound, RT60 the Schroeder frequency, and the wall distance the front-wall (SBIR) dip.']},
+ {sel:['#roomCards'],t:['요약','Summary'],b:['부피, 슈뢰더 주파수, SBIR 딥, 권장 청취 위치(앞벽에서 38%), 첫 축 모드, 치수 비율을 한눈에 봅니다.','Volume, Schroeder frequency, SBIR dip, suggested listening position (38% from the front wall), first axial modes and the dimension ratio at a glance.']},
+ {sel:['#figRoom'],t:['모드 분포','Mode distribution'],b:['주황 선(축 모드)이 가장 강합니다. 노란 선(슈뢰더 주파수) 아래가 모드가 지배하는 대역이라 베이스 트랩과 EQ가 효과적입니다.','Orange lines (axial modes) are the strongest. Below the yellow line (Schroeder frequency) modes dominate, so bass traps and EQ work best there.']},
+ {sel:['#modeRows'],t:['모드 목록','Mode list'],b:['모드마다 주파수, 유형, 차수, 파장을 보여 줍니다. 축 모드끼리 5% 안으로 겹치면 표시되며, 그 주파수는 특히 부풀기 쉽습니다.','Each mode with its frequency, type, order and wavelength. Axial modes within 5% of each other are flagged; those frequencies tend to boom.']},
+ {sel:['#showModes'],t:['그래프에 표시','Show on graphs'],b:['켜면 실시간 분석·스윕·EQ 그래프에 축 모드와 SBIR 딥 위치가 세로선으로 표시되어 측정 결과와 바로 비교할 수 있습니다.','When on, axial modes and the SBIR dip are drawn as vertical lines on the live, sweep and EQ graphs so you can compare them with your measurements.']}]};
+const TKEY=n=>'sfoh.tour.'+n,T={on:false,i:0,from:'rta',name:'main',steps:[]};
+const tx=a=>Array.isArray(a)?(LANG.v==='en'?a[1]:a[0]):a;
+function tourSeen(n){try{return sessionStorage.getItem(TKEY(n))==='1'}catch(e){return false}}
+function tourEls(st){return(st.sel||[]).map(q=>document.querySelector(q)).filter(e=>e&&e.getClientRects().length).map(e=>e.closest('label.ctl,label.f,label.c,.tblbox')||e)}
+function tourPlace(scroll){if(!T.on)return;const st=T.steps[T.i],card=$('.tour-card'),hole=$('.tour-hole'),arr=$('.tour-arr'),vw=document.documentElement.clientWidth,vh=window.innerHeight,cw=card.offsetWidth,ch=card.offsetHeight,els=tourEls(st);
+  if(!els.length){hole.classList.add('c');Object.assign(hole.style,{left:vw/2+'px',top:vh/2+'px',width:'0px',height:'0px'});card.style.left=Math.max(12,(vw-cw)/2)+'px';card.style.top=Math.max(12,(vh-ch)/2)+'px';arr.hidden=true;return}
+  hole.classList.remove('c');const hdr=$('.top'),sticky=getComputedStyle(hdr).position==='sticky',hb=sticky?hdr.getBoundingClientRect().bottom:0,inHdr=sticky&&els.every(e=>e.closest('.top')),pad=6,gap=16;
+  const box=()=>{let l=1e9,t=1e9,r=-1e9,b=-1e9;for(const e of els){const q=e.getBoundingClientRect();l=Math.min(l,q.left);t=Math.min(t,q.top);r=Math.max(r,q.right);b=Math.max(b,q.bottom)}return{l,t,w:r-l,h:b-t}};
+  if(scroll&&!inHdr){const R=box(),top0=hb+12,avail=vh-top0-12,need=R.h+pad*2+gap+ch,want=need<=avail?top0+(avail-need)/2:top0;window.scrollBy(0,R.t-pad-want)}
+  const R=box(),H={l:R.l-pad,t:R.t-pad,w:R.w+pad*2,h:R.h+pad*2};Object.assign(hole.style,{left:H.l+'px',top:H.t+'px',width:H.w+'px',height:H.h+'px'});
+  const x=clamp(R.l+R.w/2-cw/2,12,Math.max(12,vw-cw-12));let y,dir='';
+  if(H.t+H.h+gap+ch<=vh-12){y=H.t+H.h+gap;dir='up'}else if(H.t-gap-ch>=(inHdr?12:hb+12)){y=H.t-gap-ch;dir='dn'}else y=vh-ch-12;
+  card.style.left=x+'px';card.style.top=y+'px';arr.hidden=!dir;if(dir){arr.className='tour-arr '+dir;arr.style.left=clamp(R.l+R.w/2-x-9,18,cw-36)+'px'}}
+function tourText(){const st=T.steps[T.i],last=T.i===T.steps.length-1;$('#tourN').textContent=`${T.i+1} / ${T.steps.length}`;$('#tourT').textContent=tx(st.t);$('#tourB').textContent=tx(st.b);
+  $('#tourPrev').disabled=T.i===0;$('#tourPrev').textContent=L('이전','Back');$('#tourNext').textContent=last?(T.name==='main'?L('시작하기','Get started'):L('완료','Done')):L('다음','Next');$('#tourSkip').textContent=L('건너뛰기','Skip');$('#tourSkip').hidden=last}
+function tourGo(i){T.i=clamp(i,0,T.steps.length-1);const st=T.steps[T.i];if(st.view&&S.view!==st.view)switchView(st.view);if(st.pre)st.pre();tourText();
+  requestAnimationFrame(()=>{tourPlace(true);$('#tourNext').focus({preventScroll:true})})}
+function tourStart(name){if(T.on||!TOURS[name])return;T.on=true;T.name=name;T.steps=TOURS[name];T.from=S.view;$('#tour').hidden=false;for(const e of[$('.top'),$('.wrap')])e.inert=true;tourGo(0)}
+function tourEnd(){if(!T.on)return;T.on=false;$('#tour').hidden=true;for(const e of[$('.top'),$('.wrap')])e.inert=false;switchView(T.from);try{sessionStorage.setItem(TKEY(T.name),'1')}catch(e){}$('#btnTour').focus({preventScroll:true})}
+$('#btnTour').addEventListener('click',()=>tourStart(TOURS[S.view]&&S.view!=='rta'?S.view:'main'));
+$('#tourNext').addEventListener('click',()=>T.i>=T.steps.length-1?tourEnd():tourGo(T.i+1));
+$('#tourPrev').addEventListener('click',()=>tourGo(T.i-1));
+$('#tourSkip').addEventListener('click',tourEnd);
+document.addEventListener('keydown',e=>{if(!T.on)return;const inCard=!!e.target.closest&&!!e.target.closest('.tour-card');
+  if(e.key==='ArrowRight'){e.preventDefault();e.stopPropagation();T.i>=T.steps.length-1?tourEnd():tourGo(T.i+1)}
+  else if(e.key==='ArrowLeft'){e.preventDefault();e.stopPropagation();tourGo(T.i-1)}
+  else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();tourEnd()}
+  else if(e.key==='Tab'){const b=[...$$('.tour-card button')].filter(x=>!x.hidden&&!x.disabled);if(!b.length)return;const k=b.indexOf(document.activeElement);e.preventDefault();b[(k+(e.shiftKey?-1:1)+b.length)%b.length].focus()}
+  else{e.stopPropagation();if(!inCard)e.preventDefault()}},true);
+let tourRaf=0;const tourRe=()=>{if(!T.on||tourRaf)return;tourRaf=requestAnimationFrame(()=>{tourRaf=0;tourPlace(false)})};
+window.addEventListener('resize',tourRe);window.addEventListener('scroll',tourRe,{passive:true});
+function tabTour(v){if(T.on||!$('#langGate').hidden||v==='rta'||!TOURS[v]||tourSeen(v))return;setTimeout(()=>tourStart(v),250)}
+
+/* ---------- 언어 ---------- */
+const EN_TXT={"룸 튜닝 측정": "Room tuning analyzer", "둘러보기": "Tour", "오디오 꺼짐": "Audio off", "오디오 켜기": "Start audio", "입력": "Input", "마이크": "Microphone", "내부 루프백": "Internal loopback", "장치": "Device", "기본 입력 장치": "Default input device", "마이크 연결": "Connect mic", "출력 채널": "Output", "L만": "L only", "R만": "R only", "실시간 분석": "Live analysis", "스윕 측정": "Sweep", "룸 모드": "Room modes", "사용 방법": "How to use", "FFT 크기": "FFT size", "평균": "Averaging", "없음": "None", "빠름": "Fast", "느림": "Slow", "무한 누적": "Infinite", "스무딩": "Smoothing", "1/48 옥타브": "1/48 octave", "1/24 옥타브": "1/24 octave", "1/12 옥타브": "1/12 octave", "1/6 옥타브": "1/6 octave", "1/3 옥타브": "1/3 octave", "1/1 옥타브": "1/1 octave", "표시": "Display", "곡선": "Curve", "1/3 옥타브 막대": "1/3-octave bars", "세로 범위 (dB)": "Vertical range (dB)", "핑크 보정 (+3 dB/oct)": "Pink compensation (+3 dB/oct)", "피크 홀드": "Peak hold", "자동 범위": "Auto range", "일시정지": "Pause", "평균·피크 초기화": "Reset average & peak", "캡처": "Capture", "핑크 노이즈를 재생하고 곡선 표시에서 핑크 보정을 켜면, 평탄한 시스템은 평평한 선으로 보입니다. 1/3 옥타브 막대는 대역 합산이라 보정 없이 평평하게 보입니다.": "With pink noise playing and pink compensation on in curve mode, a flat system shows as a flat line. 1/3-octave bars sum each band, so they look flat without compensation.", "단축키:": "Shortcuts:", "신호 재생·정지,": "play/stop signal,", "캡처,": "capture,", "일시정지.": "pause.", "스윕 길이": "Sweep length", "레벨 (dBFS 피크)": "Level (dBFS peak)", "시작 (Hz)": "Start (Hz)", "끝 (Hz)": "End (Hz)", "측정 시작": "Measure", "IR 파일 불러오기": "Load IR file", "주파수 응답": "Frequency response", "위상": "Phase", "임펄스 응답": "Impulse response", "감쇠 슬라이스": "Decay slices", "IR 창 길이": "IR window", "1000 ms (방 전체)": "1000 ms (whole room)", "5 ms (스피커 직접음)": "5 ms (direct sound only)", "시간 범위": "Time range", "측정 목록": "Measurements", "표시: 그래프에 겹쳐 보기 · 분석: 임펄스·ETC·감쇠·RT60 대상": "Show: overlay on the graph · Analyze: target for impulse, ETC, decay and RT60", "표시한 측정 평균": "Average shown measurements", "분석": "Analyze", "이름": "Name", "시각": "Time", "내보내기·관리": "Export & manage", "긴 창(300 ms 이상)은 방이 포함된 청취 응답, 짧은 창(5~20 ms)은 반사가 오기 전 스피커 자체의 응답입니다. 위상은 임펄스 피크 시점을 기준으로 지연을 뺀 값입니다.": "A long window (300 ms or more) gives the in-room listening response; a short window (5–20 ms) gives the speaker itself, before reflections arrive. Phase is shown with the delay to the impulse peak removed.", "EQ 대상 측정": "EQ target measurement", "목표 곡선": "Target curve", "평탄": "Flat", "완만한 하향 (-0.8 dB/oct)": "Gentle tilt (-0.8 dB/oct)", "하향 + 저역 +4 dB": "Tilt + bass +4 dB", "사용자 지정": "Custom", "기울기 (dB/oct)": "Tilt (dB/oct)", "저역 셸프 (dB)": "Bass shelf (dB)", "목표 레벨 조정 (dB)": "Target level offset (dB)", "자동 EQ 범위 (Hz)": "Auto EQ range (Hz)", "최대 밴드 수": "Max bands", "최대 컷 (dB)": "Max cut (dB)", "자동 EQ (피크 컷만)": "Auto EQ (peak cuts only)", "프리앰프 자동": "Auto preamp", "프리앰프 (dB)": "Preamp (dB)", "측정": "Measured", "EQ 적용 예측": "Predicted with EQ", "EQ 곡선 (오른쪽 축)": "EQ curve (right axis)", "필터 밴드": "Filter bands", "그래프의 점을 끌어 주파수·게인을, 휠로 Q를 바꿉니다.": "Drag a point on the graph to change frequency and gain; use the wheel to change Q.", "밴드 추가": "Add band", "모두 지우기": "Clear all", "사용": "On", "유형": "Type", "주파수 (Hz)": "Frequency (Hz)", "게인 (dB)": "Gain (dB)", "자동 EQ는 목표 곡선보다 높은 피크만 깎습니다. 딥은 위상 상쇄 때문에 생기는 경우가 많아 부스트하지 않습니다. 오른쪽 패널의": "Auto EQ only cuts peaks above the target curve. Dips are usually caused by phase cancellation, so they are not boosted. Turn on", "출력에 EQ 적용": "Apply EQ to output", "을 켜면 핑크 노이즈와 스윕에 이 EQ가 걸려, 다시 측정해 결과를 확인할 수 있습니다.": " in the right panel to run pink noise and sweeps through this EQ, then measure again to check the result.", "길이 L (m)": "Length L (m)", "폭 W (m)": "Width W (m)", "높이 H (m)": "Height H (m)", "온도 (°C)": "Temperature (°C)", "스피커–앞벽 (m)": "Speaker to front wall (m)", "최대 주파수 (Hz)": "Max frequency (Hz)", "주파수 그래프에 축 모드 표시": "Show axial modes on frequency graphs", "축 모드 (가장 강함)": "Axial modes (strongest)", "접선 모드": "Tangential modes", "경사 모드": "Oblique modes", "슈뢰더 주파수": "Schroeder frequency", "차수 (L, W, H)": "Order (L, W, H)", "파장 (m)": "Wavelength (m)", "참고": "Note", "모드 주파수 = c/2 × √((nL/L)² + (nW/W)² + (nH/H)²), 음속 c = 331.3 + 0.606 × 온도. 슈뢰더 주파수 = 2000 × √(RT60 / 부피). 앞벽 간섭(SBIR) 딥 = c / (4 × 스피커–앞벽 거리).": "Mode frequency = c/2 × √((nL/L)² + (nW/W)² + (nH/H)²), speed of sound c = 331.3 + 0.606 × temperature. Schroeder frequency = 2000 × √(RT60 / volume). Front-wall (SBIR) dip = c / (4 × speaker-to-front-wall distance).", "신호 발생기": "Signal generator", "신호": "Signal", "핑크 노이즈": "Pink noise", "화이트 노이즈": "White noise", "옥타브 밴드 핑크 노이즈": "Octave-band pink noise", "사인파": "Sine wave", "중심 주파수": "Center frequency", "노이즈는 RMS, 사인파는 피크 기준 레벨입니다.": "Noise level is RMS; sine level is peak.", "재생": "Play", "루프백일 때 스피커 출력 끄기": "Mute speakers in loopback", "SPL 미터": "SPL meter", "최대 (Fast)": "Max (Fast)", "Leq·최대 초기화": "Reset Leq & max", "교정 오프셋 (dB)": "Calibration offset (dB)", "기준 SPL (dB)": "Reference SPL (dB)", "현재 값으로 교정": "Calibrate to current", "교정 오프셋은 SPL 미터, 실시간 분석, 스윕 측정 그래프에 함께 적용됩니다.": "The calibration offset applies to the SPL meter and to the live analysis and sweep graphs.", "입력 레벨": "Input level", "클리핑": "Clip", "마이크 교정 파일": "Mic calibration file", "교정 파일 불러오기 (.txt, .cal)": "Load calibration file (.txt, .cal)", "교정 파일 없음": "No calibration file", "교정 파일 해제": "Remove calibration file","AI 분석":"AI analysis","준비 중":"Coming soon","측정 결과를 해석하고 배치·흡음·EQ 개선 방향을 제안하는 기능이 들어갈 자리입니다.":"This area will interpret your measurements and suggest improvements to placement, treatment and EQ.","분석 결과가 여기에 표시됩니다.":"Analysis results will appear here.","현재 곡선 해석":"Explain current curve","문제 주파수 찾기":"Find problem frequencies","EQ 제안":"Suggest EQ"},ATTR_EN={"AI 질문":"AI question","측정 결과에 대해 질문하세요":"Ask about your measurement","분석 입력": "Analysis input", "입력 장치": "Input device", "출력 채널": "Output channel", "아래": "Bottom", "위": "Top", "시작": "Start", "끝": "End", "출력 레벨": "Output level", "가중치": "Weighting", "시간 가중": "Time weighting"};
+let helpKO=null;
+function applyStatic(){const en=LANG.v==='en';
+  const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:n=>{const p=n.parentElement;return!p||p.closest('script,style,template,#measRows,#bandRows,#modeRows,#roomCards,#traceList,#rtBox,#eqSrc,#inDev,#v-help,.tour-card,#langGate,#aiWin,#aiFab,[data-en]')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}});
+  for(let n;(n=w.nextNode());){if(n._ko==null)n._ko=n.nodeValue;const raw=n._ko,k=raw.trim().replace(/\s+/g,' ');if(!EN_TXT[k])continue;n.nodeValue=en?raw.replace(raw.trim(),EN_TXT[k]):raw}
+  for(const e of $$('[data-en]')){if(e.dataset.ko==null)e.dataset.ko=e.textContent;e.textContent=en?e.dataset.en:e.dataset.ko}
+  for(const e of $$('[aria-label]')){if(e.closest('#measRows,#bandRows,#traceList'))continue;if(e.dataset.koAria==null)e.dataset.koAria=e.getAttribute('aria-label');const k=e.dataset.koAria;if(ATTR_EN[k])e.setAttribute('aria-label',en?ATTR_EN[k]:k)}
+  for(const e of $$('[placeholder]')){if(e.dataset.koPh==null)e.dataset.koPh=e.getAttribute('placeholder');const k=e.dataset.koPh;if(ATTR_EN[k])e.setAttribute('placeholder',en?ATTR_EN[k]:k)}
+  const h=$('#v-help');if(helpKO==null)helpKO=h.innerHTML;h.innerHTML=en?$('#helpEN').innerHTML:helpKO}
+function setLang(v,save){LANG.v=v==='en'?'en':'ko';document.documentElement.lang=LANG.v;Object.assign(TYPES,LANG.v==='en'?TYPES_EN:TYPES_KO);
+  if(save){try{localStorage.setItem('sfoh.lang',LANG.v)}catch(e){}try{sessionStorage.setItem('sfoh.lang',LANG.v)}catch(e){}}
+  applyStatic();$('#btnLang').textContent=LANG.v==='en'?'한국어':'English';const o0=$('#inDev').options[0];if(o0&&o0.value==='')o0.textContent=L('기본 입력 장치','Default input device');
+  $('#btnMic').textContent=S.stream?L('마이크 연결됨','Mic connected'):L('마이크 연결','Connect mic');$('#btnPause').textContent=S.paused?L('다시 시작','Resume'):L('일시정지','Pause');
+  engineChip();genUI();calUI();renderTraces();renderMeas();renderBands();refreshEqSrc();if(S.view==='room')renderRoom();redraw();if(T.on){tourText();tourPlace(false)}aiLangUI()}
+$('#btnLang').addEventListener('click',()=>setLang(LANG.v==='en'?'ko':'en',true));
+function showGate(){$('.lg-logo').src=$('.brand .logo').src;const g=$('#langGate');g.hidden=false;for(const e of[$('.top'),$('.wrap')])e.inert=true;let last=null;try{last=localStorage.getItem('sfoh.lang')}catch(e){}const sug=last==='ko'||last==='en'?last:(/^ko/i.test(navigator.language||'')?'ko':'en');for(const b of $$('.lg-btn'))b.classList.toggle('sug',b.dataset.lang===sug);$(`.lg-btn[data-lang="${sug}"]`).focus()}
+for(const b of $$('.lg-btn'))b.addEventListener('click',()=>{$('#langGate').hidden=true;for(const e of[$('.top'),$('.wrap')])e.inert=false;setLang(b.dataset.lang,true);if(!tourSeen('main'))setTimeout(()=>tourStart('main'),300)});
+$('#langGate').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){const bs=[...$$('.lg-btn')],k=bs.indexOf(document.activeElement);bs[(k+1)%2].focus();e.preventDefault()}e.stopPropagation()});
+
+/* ---------- AI 도우미: 분리된 채팅 창 (Cloudflare Worker 경유) ---------- */
+/* 1) 배포한 Worker 주소로 바꾸세요 */
+const AI_URL='https://foh-ai.lon5577.workers.dev/';
+/* 2) Worker의 ACCESS_CODE 와 같은 값 (설정하지 않았다면 빈 문자열 '') */
+const AI_CODE='DAELIM_FOH';
+const AI={busy:false,hist:[],placed:false,empty:true};
+const AI_PROMPTS={
+ explain:['현재 측정 결과를 해석해 주세요. 가장 눈에 띄는 특징을 먼저 알려주세요.','Interpret my current measurement. Start with the most noticeable features.'],
+ problems:['문제가 되는 주파수(피크·딥·공진)를 찾아 원인 후보와 함께 알려주세요.','Find the problem frequencies (peaks, dips, resonances) and their likely causes.'],
+ eq:['이 측정을 기준으로 EQ를 어떻게 잡으면 좋을지 제안해 주세요. 필터는 유형·주파수·게인·Q로 알려주세요.','Suggest how to set the EQ for this measurement. Give each filter as type, frequency, gain and Q.'],
+ room:['방 치수와 룸 모드를 보고 스피커·청취 위치와 흡음 방향을 조언해 주세요.','Based on the room dimensions and modes, advise on speaker and listening positions and acoustic treatment.']};
+const AI_CHIPS={explain:['현재 측정 해석','Explain current curve'],problems:['문제 주파수 찾기','Find problem frequencies'],eq:['EQ 제안','Suggest EQ'],room:['룸·배치 조언','Room & placement advice']};
+const aiClean=t=>String(t).replace(/\*\*/g,'').replace(/^#{1,6}\s*/gm,'').replace(/^\s*\*\s+/gm,'- ');
+function aiAdd(kind,text){const d=document.createElement('div'),lg=$('#aiLog');d.className='aiMsg '+kind;d.textContent=aiClean(text);lg.appendChild(d);lg.scrollTop=lg.scrollHeight;if(kind!=='hint')AI.empty=false;return d}
+function aiSet(d,text,kind){d.className='aiMsg '+kind;d.textContent=aiClean(text);const lg=$('#aiLog');lg.scrollTop=lg.scrollHeight}
+function aiWelcome(){$('#aiLog').textContent='';aiAdd('hint',L('측정 결과 해석, 문제 주파수 찾기, EQ·배치 조언을 도와드립니다. 아래 버튼을 누르거나 질문을 입력하세요.\n\n질문과 함께 현재 측정값 요약(실시간 분석·스윕·RT60·EQ·방 정보)이 전송됩니다.','I can help interpret measurements, find problem frequencies and advise on EQ and placement. Press a button below or type a question.\n\nA summary of your current data (live analysis, sweep, RT60, EQ, room) is sent with your question.'));AI.empty=true}
+function aiLangUI(){const t=L('AI 도우미','AI assistant');
+ $('#aiFabT').textContent=t;$('#aiWinT').textContent=t;$('#aiClear').textContent=L('대화 지우기','Clear chat');$('#aiMin').setAttribute('aria-label',L('닫기','Close'));
+ $('#aiIncT').textContent=L('현재 측정값 함께 보내기','Include current measurements');
+ $('#aiQ').placeholder=L('측정 결과나 룸 튜닝에 대해 질문하세요 (Enter 전송, Shift+Enter 줄바꿈)','Ask about your measurements or room tuning (Enter to send, Shift+Enter for a new line)');
+ $('#aiQ').setAttribute('aria-label',L('AI 질문','AI question'));$('#aiSend').textContent=L('보내기','Send');
+ $('#aiNote').textContent=L('답변은 참고용입니다. 질문과 측정 요약이 외부 AI 서비스로 전송되므로 개인정보는 입력하지 마세요.','Answers are for reference only. Your question and a measurement summary are sent to an external AI service, so do not enter personal information.');
+ for(const b of $$('#aiChips .aiChip'))b.textContent=L(AI_CHIPS[b.dataset.k][0],AI_CHIPS[b.dataset.k][1]);
+ if(AI.empty)aiWelcome()}
+/* 현재 화면의 측정 데이터를 짧은 텍스트로 요약 (1/3 옥타브 지점만) */
+function aiSpec(arr){const o=[];if(!arr)return'';for(const f of THIRD){if(f<25||f>20000||f>=S.fs/2)continue;const v=arr[clamp(gi(f),0,G-1)];if(isFinite(v))o.push(fmtF(f)+' '+v.toFixed(1))}return o.join(', ')}
+function aiHasData(){return !!(S.rta||S.traces.length||S.meas.some(m=>m.vis))}
+function aiCtx(){const o=[],act=S.meas.find(m=>m.id===S.active&&m.ir);
+ o.push(`Current tab: ${S.view}; input: ${$('#inSrc').value}; output channel: ${$('#outCh').value}; mic calibration file: ${S.micGrid?'yes':'no'}; SPL calibration offset: ${S.cal} dB. Spectrum lines below are "frequency(Hz) level(dB)" pairs.`);
+ if(S.rta){o.push(`LIVE ANALYSIS (smoothing 1/${$('#rtaSm').value} oct, FFT ${$('#fftSize').value}, averaging ${$('#rtaAvg').value}, pink compensation ${$('#rtaTilt').checked?'ON (+3 dB/oct tilt applied to the curve)':'OFF'}):`);o.push(aiSpec(S.rta.db));
+  const sv=$('#splV').textContent;if(sv&&sv!=='—')o.push(`SPL now ${sv} dB(${segVal('#splW')}), Leq ${$('#leqV').textContent}`)}
+ if(S.traces.length)o.push('Captured live curves: '+S.traces.map(t=>t.name).join(', '));
+ if(act){const g=measGrid(act);o.push(`SWEEP MEASUREMENT "${act.name}" (IR window ${$('#swWin').value} ms, smoothing 1/${$('#swSm').value} oct):`);o.push(aiSpec(g.db));
+  try{const rt=rt60(act);o.push('RT60 per band, EDT/T20/T30 in seconds: '+rt.rows.map(r=>`${r.label} ${[r.edt,r.t20,r.t30].map(v=>v==null?'-':v.toFixed(2)).join('/')}`).join('; '))}catch(e){}}
+ let n=0;for(const m of S.meas){if(!m.vis||m===act||n>=2)continue;n++;o.push(`MEASUREMENT "${m.name}":`);o.push(aiSpec(measGrid(m).db))}
+ const on=S.bands.filter(b=>b.on);
+ if(on.length)o.push('EQ bands: '+on.map(b=>`${b.type} ${b.f}Hz ${b.g}dB Q${b.q}`).join('; ')+` (preamp ${$('#eqPre').value} dB)`);
+ o.push(`EQ target: preset ${$('#tPreset').value}, tilt ${$('#tTilt').value} dB/oct, bass shelf ${$('#tBass').value} dB; EQ applied to output: ${$('#eqOut').checked?'yes':'no'}`);
+ const r=roomCalc();if(r){const ax=r.modes.filter(m=>m.t===1).slice(0,10).map(m=>`${m.f.toFixed(1)}(${m.a?'L'+m.a:m.b?'W'+m.b:'H'+m.d})`).join(', ');
+  o.push(`ROOM: ${r.L} x ${r.W} x ${r.H} m, volume ${r.V.toFixed(1)} m3, temperature ${$('#rTemp').value} C, RT60 input ${$('#rRT').value} s, Schroeder frequency ${r.fsch.toFixed(0)} Hz, front-wall SBIR dip ${r.sbir?r.sbir.toFixed(0)+' Hz':'n/a'} (speaker-front wall ${$('#rD').value} m), dimension ratio ${r.ratio}; axial modes: ${ax}`)}
+ return o.join('\n')}
+async function aiSend(text){text=String(text||'').trim();if(!text||AI.busy)return;
+ if(AI_URL.indexOf('YOUR-WORKER')>=0){aiAdd('err',L('코드의 AI_URL을 배포한 Worker 주소로 바꿔 주세요.','Set AI_URL in the code to your deployed Worker URL.'));return}
+ let ctx='';if($('#aiInc').checked){try{ctx=aiCtx().slice(0,5500)}catch(e){ctx=''}}
+ aiAdd('me',text);const wait=aiAdd('wait',L('분석 중…','Analyzing…'));AI.busy=true;$('#aiSend').disabled=true;
+ const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),45000);
+ try{const hdr={'Content-Type':'application/json'};if(AI_CODE)hdr['X-Access-Code']=AI_CODE;
+  const r=await fetch(AI_URL,{method:'POST',headers:hdr,body:JSON.stringify({question:text,context:ctx,lang:LANG.v,history:AI.hist.slice(-6)}),signal:ctl.signal});
+  let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+  const reply=String(j.reply||'').trim();if(!reply)throw new Error(L('빈 응답','Empty reply'));
+  AI.hist.push({role:'user',content:text},{role:'assistant',content:reply});if(AI.hist.length>12)AI.hist.splice(0,AI.hist.length-12);
+  aiSet(wait,reply,'ai')}
+ catch(e){aiSet(wait,L('요청 실패: ','Request failed: ')+(e&&e.name==='AbortError'?L('시간 초과','timeout'):(e&&e.message||e)),'err')}
+ finally{clearTimeout(to);AI.busy=false;$('#aiSend').disabled=false}}
+/* 창 열기·닫기·이동 */
+function aiClamp(){const w=$('#aiWin');if(w.hidden)return;const r=w.getBoundingClientRect();w.style.left=clamp(r.left,4,Math.max(4,innerWidth-r.width-4))+'px';w.style.top=clamp(r.top,4,Math.max(4,innerHeight-r.height-4))+'px'}
+function aiToggle(open){const w=$('#aiWin'),o=open==null?w.hidden:open;w.hidden=!o;$('#aiFab').setAttribute('aria-expanded',String(o));
+ if(o){if(!AI.placed){const r=w.getBoundingClientRect();w.style.left=Math.max(8,innerWidth-r.width-18)+'px';w.style.top=Math.max(8,innerHeight-r.height-78)+'px';AI.placed=true}aiClamp();$('#aiQ').focus({preventScroll:true})}}
+(()=>{const hd=$('#aiHd'),w=$('#aiWin');let d=null;
+ hd.addEventListener('pointerdown',e=>{if(e.target.closest('button')||innerWidth<=600)return;const r=w.getBoundingClientRect();d={dx:e.clientX-r.left,dy:e.clientY-r.top};hd.setPointerCapture(e.pointerId);e.preventDefault()});
+ hd.addEventListener('pointermove',e=>{if(!d)return;w.style.left=clamp(e.clientX-d.dx,4,Math.max(4,innerWidth-w.offsetWidth-4))+'px';w.style.top=clamp(e.clientY-d.dy,4,Math.max(4,innerHeight-w.offsetHeight-4))+'px'});
+ const up=()=>{d=null};hd.addEventListener('pointerup',up);hd.addEventListener('pointercancel',up)})();
+window.addEventListener('resize',aiClamp);
+$('#aiFab').addEventListener('click',()=>aiToggle());
+$('#aiMin').addEventListener('click',()=>{aiToggle(false);$('#aiFab').focus()});
+$('#aiClear').addEventListener('click',()=>{AI.hist=[];aiWelcome()});
+$('#aiWin').addEventListener('keydown',e=>{if(e.key==='Escape'){aiToggle(false);$('#aiFab').focus()}});
+$('#aiChips').addEventListener('click',e=>{const b=e.target.closest('.aiChip');if(!b||AI.busy)return;const k=b.dataset.k;
+ if(k!=='room'&&!aiHasData()){aiAdd('err',L('먼저 오디오를 켜고 마이크로 측정하거나 스윕 측정을 실행하세요. 측정값이 있어야 해석할 수 있습니다.','Start audio and measure with the mic, or run a sweep first. There has to be measurement data to interpret.'));return}
+ aiSend(L(AI_PROMPTS[k][0],AI_PROMPTS[k][1]))});
+$('#aiForm').addEventListener('submit',e=>{e.preventDefault();if(AI.busy)return;const q=$('#aiQ').value;if(!q.trim())return;$('#aiQ').value='';aiSend(q)});
+$('#aiQ').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$('#aiSend').click()}});
+
+/* ---------- 시작 ---------- */
+load();$('#calOff').value=S.cal;$('#splU').textContent=`dB(${segVal('#splW')})`;calUI();genUI();renderTraces();renderMeas();renderBands();refreshEqSrc();
+const h=location.hash.slice(1);switchView(['rta','sw','eq','room','help'].includes(h)?h:'rta');
+requestAnimationFrame(rtaTick);
+{let lg=null;try{lg=sessionStorage.getItem('sfoh.lang')}catch(e){}if(lg==='ko'||lg==='en'){setLang(lg,false);if(!tourSeen('main'))setTimeout(()=>tourStart('main'),450)}else showGate()}
+}
+</script>
+</body>
+</html>
