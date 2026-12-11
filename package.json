@@ -51,7 +51,7 @@
     "win": {
       "target": [
         {
-          "target": "nsis",
+          "target": "nsis-web",
           "arch": [
             "x64",
             "arm64"
@@ -73,8 +73,7 @@
         "ko_KR",
         "en_US"
       ],
-      "multiLanguageInstaller": true,
-      "artifactName": "SoundFOH-Setup-${version}.${ext}"
+      "multiLanguageInstaller": true
     },
     "mac": {
       "target": [
@@ -118,6 +117,9 @@
     "linux": {
       "target": "dir",
       "icon": "build/icon.png"
+    },
+    "nsisWeb": {
+      "artifactName": "SoundFOH-Setup-${version}.${ext}"
     }
   }
 }

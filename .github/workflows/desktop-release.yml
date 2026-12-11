@@ -1,9 +1,12 @@
 name: 데스크톱 앱 (Electron) 빌드·릴리스
 
-# index.html as a desktop app: Windows installer (x64 + ARM64 in one .exe) and macOS universal .dmg/.zip.
+# index.html as a desktop app: Windows web installer (one small .exe for x64 and ARM64 PCs; it downloads only the
+# package for its PC, *.nsis.7z, from the same Release) and macOS universal .dmg/.zip.
 # Tag push (v1.0.0 ...): builds both and publishes one GitHub Release with every file and the update info
-#   (latest.yml, latest-mac.yml, *.blockmap) that the installed apps read to update themselves.
-# Manual run: builds both and keeps the files as Actions artifacts only (no Release).
+#   (latest.yml, latest-mac.yml, *.blockmap) that the installed apps read to update themselves. The Windows
+#   *.nsis.7z packages must stay on the Release: the installer downloads them from there.
+# Manual run: builds both and keeps the files as Actions artifacts only (no Release). To install such a Windows
+#   build, keep the .exe and the .nsis.7z files in one folder: the installer then uses them without downloading.
 on:
   push:
     tags: ['v*']
@@ -87,7 +90,7 @@ jobs:
 
       - name: List build output
         shell: bash
-        run: ls -la dist
+        run: ls -la dist dist/nsis-web 2>/dev/null || ls -la dist
 
       - name: Upload build
         uses: actions/upload-artifact@v4
@@ -95,7 +98,10 @@ jobs:
           name: SoundFOH-${{ matrix.name }}-v${{ steps.ver.outputs.version }}
           if-no-files-found: error
           path: |
-            dist/*.exe
+            dist/nsis-web/*.exe
+            dist/nsis-web/*.7z
+            dist/nsis-web/*.blockmap
+            dist/nsis-web/*.yml
             dist/*.dmg
             dist/*.zip
             dist/*.blockmap
@@ -120,5 +126,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          ls -la out
-          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --title "SOUND FOH ${TAG#v}" --generate-notes
+          mapfile -t files < <(find out -type f | sort)
+          printf '%s\n' "${files[@]}"
+          gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --title "SOUND FOH ${TAG#v}" --generate-notes

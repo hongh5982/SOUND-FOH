@@ -6,7 +6,9 @@
 
 ## 다운로드
 GitHub의 **Releases**(오른쪽 "Releases" 또는 `https://github.com/hongh5982/SOUND-FOH/releases/latest`)에서 받습니다.
-- **Windows**: `SoundFOH-Setup-{버전}.exe` 하나로 일반 PC(x64)와 ARM PC(ARM64) 모두 설치됩니다. 설치할 때 PC에 맞는 쪽이 자동으로 깔립니다.
+- **Windows**: `SoundFOH-Setup-{버전}.exe`(약 1 MB) 하나만 받으면 됩니다. 일반 PC(x64)와 ARM PC(ARM64) 모두 이 파일로 설치되고,
+  설치할 때 PC에 맞는 앱 파일(`sound-foh-{버전}-x64.nsis.7z` 또는 `-arm64.nsis.7z`, 약 115 MB)만 같은 Release에서 내려받습니다.
+  그래서 **설치할 때 인터넷이 필요**합니다(설치한 뒤에는 오프라인에서도 쓸 수 있음). `.7z` 파일은 직접 받을 필요가 없습니다.
   설치 위치를 고를 수 있고, 시작 메뉴·바탕 화면 바로가기가 생기며, 제어판(설정 > 앱)에서 제거할 수 있습니다.
 - **Mac**: `SoundFOH-{버전}-universal.dmg`를 열고 SOUND FOH를 응용 프로그램 폴더로 끌어 넣습니다. Apple 칩과 Intel Mac 모두 됩니다.
   (`…-universal.zip`은 자동 업데이트용 파일입니다.)
@@ -55,6 +57,9 @@ npm run dist    # 지금 OS용 설치 파일을 dist/에 만듦 (Windows: .exe, 
   git push origin v1.0.1
   ```
   Actions 탭에서 "데스크톱 앱 (Electron) 빌드·릴리스"를 수동 실행하면 Release 없이 Artifacts로만 받을 수 있습니다.
+  이렇게 받은 Windows 빌드는 압축을 푼 폴더에서 `.exe`와 `.nsis.7z`를 같은 폴더에 둔 채 실행하면 내려받기 없이 설치됩니다.
+- Windows는 웹 설치 파일(electron-builder `nsis-web`)입니다. 설치 파일이 Release의 `.nsis.7z`를 내려받으므로 Release에서 이 파일을 지우면 안 됩니다.
+  ARM PC가 ARM64 파일을 받도록 `build/installer.nsh`가 electron-builder 설치 스크립트를 보완합니다.
 - **서명 시크릿**(Settings > Secrets and variables > Actions, 모두 선택 사항):
   - macOS (다섯 개 모두 있으면 Developer ID 서명 + 공증, Mac 자동 업데이트 동작): `CSC_LINK`(Developer ID Application .p12, base64),
     `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. 없으면 ad-hoc 서명.
