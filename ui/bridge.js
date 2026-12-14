@@ -83,7 +83,20 @@
 
   // the screen re-renders often; check the audio after each render
   const baseRender = render;
-  render = function () { baseRender.apply(this, arguments); sync(); phoneLowNote(); kick(); };
+  render = function () { baseRender.apply(this, arguments); sync(); phoneLowNote(); macEqNote(); kick(); };
+  // main menu on Mac: the correction rests while the Mac plays through another output (headphones, AirPods...)
+  let macEqAt = 0;
+  function macEqNote() {
+    if (!MAC || key() !== 'menu') return;
+    const dev = devId[S.out]; if (!dev) return;
+    if (Date.now() - macEqAt > 5000) { macEqAt = Date.now(); eapoStatus(dev).then(() => { if (key() === 'menu') showMacEq(dev); }).catch(() => {}); }
+    showMacEq(dev);
+  }
+  function showMacEq(dev) {
+    const st = EAPO.st[dev];
+    if (st && st.mac && st.enabled && !st.active && !st.error)
+      note('Mac의 소리 출력이 다른 장치로 바뀌어서 보정이 쉬고 있어요. 메뉴 막대의 소리 아이콘에서 측정한 스피커를 고르면 다시 걸려요.');
+  }
   // result screen: say why the lowest bass isn't judged with a phone
   function phoneLowNote() {
     if (key() !== 'result' || !phoneMic() || !ANA || !((ANA.lowMic || ANA.lowHz) > 30)) return;

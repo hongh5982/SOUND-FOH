@@ -220,6 +220,8 @@ mod sys {
         pub fn sfoh_output_exists(name: *const c_char) -> bool;
         pub fn sfoh_tap_start(name: *const c_char, cb: Cb, ctx: *mut c_void, rate: *mut f64, err: *mut c_char, errlen: usize) -> *mut Tap;
         pub fn sfoh_tap_alive(s: *mut Tap) -> bool;
+        pub fn sfoh_tap_blocks(s: *mut Tap) -> u64;
+        pub fn sfoh_tap_rate(s: *mut Tap) -> f64;
         pub fn sfoh_tap_stop(s: *mut Tap);
         pub fn getuid() -> u32;
     }
@@ -271,7 +273,14 @@ mod mac {
         tap: *mut sys::Tap,
         device: String,
         rate: f64,
+        /// the speaker's own sample rate when the tap started
+        out_rate: f64,
+        /// audio blocks seen at the last check, and when that count last grew
+        blocks: u64,
+        moved: Instant,
     }
+    /// The sound stopped flowing through the tap this long ago: start the tap again.
+    const STALL: Duration = Duration::from_secs(2);
     impl Drop for Session {
         fn drop(&mut self) {
             unsafe { sys::sfoh_tap_stop(self.tap) }
@@ -301,9 +310,22 @@ mod mac {
             let def = default_output().unwrap_or_default();
             let should = !want.is_empty() && want == def;
 
-            // close the tap when the speaker isn't the Mac's output any more, or vanished
-            if let Some(s) = &session {
-                if !should || s.device != want || !unsafe { sys::sfoh_tap_alive(s.tap) } {
+            // close the tap when the speaker isn't the Mac's output any more, or vanished; start it again when
+            // Core Audio stopped calling it (sleep, the Mac's audio restarting) or the speaker's sample rate
+            // changed (the filters are built for one rate)
+            if let Some(s) = &mut session {
+                let blocks = unsafe { sys::sfoh_tap_blocks(s.tap) };
+                if blocks != s.blocks {
+                    s.blocks = blocks;
+                    s.moved = Instant::now();
+                }
+                let rate = unsafe { sys::sfoh_tap_rate(s.tap) };
+                let stalled = s.moved.elapsed() > STALL;
+                let new_rate = rate > 0.0 && s.out_rate > 0.0 && (rate - s.out_rate).abs() > 0.5;
+                if !should || s.device != want || !unsafe { sys::sfoh_tap_alive(s.tap) } || stalled || new_rate {
+                    if stalled {
+                        retry_at = Instant::now() + Duration::from_secs(1);
+                    }
                     session = None;
                     text_seen = None;
                 }
@@ -318,7 +340,8 @@ mod mac {
                     retry_at = Instant::now() + Duration::from_secs(3);
                 } else {
                     detail.clear();
-                    session = Some(Session { tap, device: want.clone(), rate });
+                    let out_rate = unsafe { sys::sfoh_tap_rate(tap) };
+                    session = Some(Session { tap, device: want.clone(), rate, out_rate, blocks: 0, moved: Instant::now() });
                 }
             }
 

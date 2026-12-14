@@ -95,6 +95,7 @@ struct sfoh_tap {
     void *ctx;
     UInt32 left, right;   // 0-based output channels the Mac uses for stereo on this device
     float *scratch;       // MAX_FRAMES interleaved stereo frames
+    volatile uint64_t blocks;   // audio blocks handled (read by the engine to see that the sound still flows)
 };
 
 // One block: the tap's stereo sound in, through the correction, out to the speaker's stereo pair.
@@ -102,6 +103,7 @@ static OSStatus io_proc(AudioObjectID dev, const AudioTimeStamp *now, const Audi
                         AudioBufferList *out, const AudioTimeStamp *outTime, void *client) {
     (void)dev; (void)now; (void)inTime; (void)outTime;
     struct sfoh_tap *s = client;
+    s->blocks++;
     if (!out) return noErr;
     for (UInt32 b = 0; b < out->mNumberBuffers; b++)
         if (out->mBuffers[b].mData) memset(out->mBuffers[b].mData, 0, out->mBuffers[b].mDataByteSize);
@@ -226,6 +228,18 @@ bool sfoh_tap_alive(sfoh_tap *s) {
     UInt32 alive = 0, size = sizeof(alive);
     AudioObjectPropertyAddress a = addr_of(kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal);
     return AudioObjectGetPropertyData(s->out, &a, 0, NULL, &size, &alive) == noErr && alive;
+}
+
+uint64_t sfoh_tap_blocks(sfoh_tap *s) {
+    return s ? s->blocks : 0;
+}
+
+double sfoh_tap_rate(sfoh_tap *s) {
+    if (!s) return 0;
+    Float64 sr = 0; UInt32 size = sizeof(sr);
+    AudioObjectPropertyAddress ra = addr_of(kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal);
+    if (AudioObjectGetPropertyData(s->out, &ra, 0, NULL, &size, &sr) != noErr) return 0;
+    return sr;
 }
 
 void sfoh_tap_stop(sfoh_tap *s) {
