@@ -19,6 +19,11 @@ bool sfoh_output_exists(const char *name);
 sfoh_tap *sfoh_tap_start(const char *name, sfoh_process_cb cb, void *ctx, double *rate, char *err, size_t errlen);
 // True while the session's output device still exists.
 bool sfoh_tap_alive(sfoh_tap *s);
+// Audio blocks the session has handled so far: stops growing when Core Audio stopped calling it
+// (after sleep, a sample-rate change or a restart of the Mac's audio system).
+uint64_t sfoh_tap_blocks(sfoh_tap *s);
+// The speaker's sample rate now (0 when it can't be read).
+double sfoh_tap_rate(sfoh_tap *s);
 void sfoh_tap_stop(sfoh_tap *s);
 
 #endif

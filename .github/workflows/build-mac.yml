@@ -32,6 +32,14 @@ jobs:
       - name: Build app
         run: npx tauri build --target universal-apple-darwin
 
+      # The mic only works when the app carries the audio-input entitlement (hardened runtime)
+      - name: Check mic entitlement
+        run: |
+          app=$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app | head -1)
+          codesign -d --verbose=2 "$app" 2>&1 | grep -i flags || true
+          codesign -d --entitlements - "$app" 2>&1 | tee /tmp/ent.txt
+          grep -q "com.apple.security.device.audio-input" /tmp/ent.txt
+
       - name: Read version
         id: ver
         shell: bash
