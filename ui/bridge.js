@@ -111,8 +111,9 @@
   // so its bar is lifted until the room noise shows near the bottom (display only)
   const showBoost = (id) => meterOn === 'phone' ? (noiseDb == null ? 0 : Math.max(0, Math.min(30, -50 - noiseDb)))
     : id === 'inLvl' ? S.gain || 0 : 0;
+  const MAC_MIC = '마이크에서 소리가 전혀 오지 않아요. 시스템 설정 → 개인정보 보호 및 보안 → 마이크에서 Sound FOH를 켜 주세요. 이미 켜져 있으면 껐다 켠 뒤 Sound FOH를 다시 열어 주세요.';
   function meterLoop(id, label) {
-    let shown = -120;
+    let shown = -120, zeroSince = 0;
     loop(async () => {
       if (polling || !meterOn) return;
       polling = true;
@@ -120,6 +121,11 @@
         const peak = await invoke(meterOn === 'phone' ? 'phone_level' : 'meter_level');   // dBFS since the last poll
         const live = meterOn !== 'phone' || PH.connected;
         if (live) learnNoise(peak);
+        // exact silence from a wired mic on Mac: macOS is holding the mic back from Sound FOH
+        if (MAC && meterOn !== 'phone' && peak <= -119) {
+          if (!zeroSince) zeroSince = Date.now();
+          else if (Date.now() - zeroSince > 3000) note(MAC_MIC);
+        } else zeroSince = 0;
         const db = Math.min(0, peak + showBoost(id));
         shown = Math.max(db, shown - 2.5);          // fast up, slow down
         if (!live) setLvl(id, -120, '', '휴대폰 연결이 끊겼어요');
