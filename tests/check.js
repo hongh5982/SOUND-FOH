@@ -4,7 +4,7 @@
 // (own clock, own sample rate, noise), then read by the app's own code and compared with what is true.
 const V = require('./lib.js');
 const { M, FS, roomIR, speakerIR, conv, eqIR, program, record, truthFR, FREQS } = V;
-const { MEASURE, ANALYSIS, TUNER, DSP } = M;
+const { MEASURE, ANALYSIS, TUNER, DSP, CONSOLE } = M;
 const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
 let bad = 0;
 const ok = (c, msg, extra = '') => { console.log((c ? 'ok   ' : 'FAIL ') + msg + (extra ? '  ' + extra : '')); if (!c) bad++; };
@@ -98,7 +98,7 @@ function tune(sc, label) {
   ok(dl <= TUNER.LIM.delayMaxMs, `${label}: delay within limit`, `${dl.toFixed(2)} ms`);
   return { plan, c0: room(sc, sc.seat) };
 }
-tune(MID, 'middle room');
+const planMid = tune(MID, 'middle room').plan;
 {
   // the speakers have different level and the seat is off to one side: both are matched
   const sc = Object.assign({}, MID, { seat: [2.1, 2.6, 1.1] });
@@ -108,12 +108,29 @@ tune(MID, 'middle room');
   ok(gap < 1, 'off-centre seat: left/right level gap after tuning', `${gap.toFixed(2)} dB`);
   ok(at < 0.2, 'off-centre seat: left/right arrival gap after tuning', `${at.toFixed(2)} ms`);
 }
-tune(WALL, 'speakers at a wall');
+const planWall = tune(WALL, 'speakers at a wall').plan;
 
 // ---- 4. impossible arrival difference is never turned into a delay ----
 {
   const ana = Object.assign({}, ANALYSIS.run({ L: { ir: new Float32Array(48000), peak: 100, arrivalMs: 3 }, R: { ir: new Float32Array(48000), peak: 100, arrivalMs: 23 } }, FS, {}));
   ok(ana.arrivalBad === true && !ana.issues.some(i => i.type === 'arrival'), '20 ms arrival difference is flagged, not turned into a problem');
+}
+// ---- 5. X32 / M32: the tuning split into main EQ (shared) + dual graphic EQ (each side) ----
+{
+  const sh = CONSOLE.shared([{ f: 135, g: -10, q: 2 }, { f: 3000, g: -2, q: 3 }], [{ f: 140, g: -6, q: 2.4 }, { f: 600, g: -4, q: 4 }]);
+  ok(sh.common.length === 1 && Math.abs(sh.common[0].g + 6) < 1e-9 && sh.L.length === 2 && sh.R.length === 1 && Math.abs(sh.L[0].g + 4) < 1e-9,
+    'console: the part both speakers share goes to the main EQ, the rest stays with each side');
+  const unit = (v) => typeof v === 'number' && v >= 0 && v <= 1;
+  [[planMid, 'middle room'], [planWall, 'speakers at a wall']].forEach(([plan, label]) => {
+    const m = CONSOLE.map(plan);
+    ['L', 'R'].forEach(c => ok(m.err[c].rms < 1 && m.err[c].max < 3, `console ${label}: ${c} follows the PC correction (100 Hz-12 kHz)`, `rms ${m.err[c].rms.toFixed(2)} dB, max ${m.err[c].max.toFixed(2)} dB`));
+    ok(m.peq.length <= 6 && m.geq.A.length === 31 && m.geq.B.length === 31, `console ${label}: 6 main EQ bands at most, 31 graphic bands per side`);
+    ok([...m.geq.A, ...m.geq.B].every(g => Math.abs(g) <= 15 && Math.abs(g * 2 - Math.round(g * 2)) < 1e-9), `console ${label}: graphic EQ gains within +-15 dB in 0.5 dB steps`);
+    ok(m.osc.filter(o => o.t === 'f').every(o => unit(o.v)), `console ${label}: every OSC value the console takes as 0..1 is in range`, `${m.osc.length} messages`);
+  });
+  // a plan with nothing shared and a big level and time gap still maps
+  const m = CONSOLE.map({ ch: { L: { filters: [{ f: 200, g: -8, q: 3 }], gain: -2, delay: 1.2 }, R: { filters: [{ f: 900, g: -5, q: 2 }], gain: 0, delay: 0 } }, preamp: 0 });
+  ok(m.peq.length === 0 && m.geq.levelA === -2 && m.delay.L === 1.2, 'console: nothing shared -> main EQ flat, level and delay per side', `L err ${m.err.L.rms.toFixed(2)} dB, R err ${m.err.R.rms.toFixed(2)} dB`);
 }
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');
 process.exit(bad ? 1 : 0);
