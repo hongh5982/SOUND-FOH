@@ -2,3 +2,5 @@ node_modules/
 src-tauri/target/
 src-tauri/gen/
 src-tauri/eapo/
+tests/console-rs/target/
+tests/console-rs/Cargo.lock

@@ -136,6 +136,8 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .opts { display: grid; gap: 10px; }
 .opt { display: flex; gap: 14px; align-items: center; width: 100%; text-align: left; padding: 16px 18px; border-radius: 16px; background: var(--surface); border: 2px solid transparent; cursor: pointer; transition: background .15s, border-color .15s; }
 .opt:hover { background: var(--surface-2); }
+.opt:disabled { opacity: .45; cursor: default; }
+.opt:disabled:hover { background: var(--surface); }
 .opt[aria-checked="true"] { border-color: #fff; background: var(--surface-2); }
 .opt .ico { width: 34px; height: 34px; flex: none; color: #fff; }
 .opt .txt { flex: 1; min-width: 0; }
@@ -396,13 +398,19 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 </div>
 
 <script>
-const STEPS = ['start', 'type', 'model', 'output', 'input', 'level', 'place', 'ready', 'run', 'check', 'result', 'detail', 'tuneprep', 'tune', 'done', 'menu', 'profiles', 'settings', 'report'];
-const SETUP_END = 6; // last setup step index
+const STEPS = ['start', 'type', 'model', 'output', 'target', 'input', 'level', 'place', 'ready', 'run', 'check', 'result', 'detail', 'tuneprep', 'tune', 'done', 'menu', 'profiles', 'settings', 'report'];
+const SETUP_END = 7; // last setup step index
 const key = () => STEPS[S.step];
 
 const TYPE_OPTS = [
   { id: 'phone', t: '핸드폰', d: '휴대폰을 마이크로 써요', ico: '<rect x="12" y="4" width="16" height="32" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="20" cy="31" r="1.6" fill="currentColor"/>' },
   { id: 'mic', t: '마이크', d: '다이나믹·콘덴서·측정용 마이크', ico: '<rect x="14" y="4" width="12" height="20" rx="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 20a11 11 0 0 0 22 0M20 31v5M14 36h12" fill="none" stroke="currentColor" stroke-width="2"/>' },
+];
+// where the correction goes: this computer (Equalizer APO) or a mixing console; consoles are not ready yet
+const TARGET_OPTS = [
+  { id: 'pc', t: '컴퓨터', d: '이 PC에서 보정해요', ico: '<rect x="5" y="7" width="30" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 33h10M20 27v6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' },
+  { id: 'x32', t: 'X32 / M32', d: 'Behringer X32 · Midas M32 콘솔에 보정해요', soon: true, ico: '<rect x="4" y="10" width="32" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 15v10M17 15v10M23 15v10M29 15v10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="9" y="19" width="4" height="3" fill="currentColor"/><rect x="15" y="16" width="4" height="3" fill="currentColor"/><rect x="21" y="21" width="4" height="3" fill="currentColor"/><rect x="27" y="17" width="4" height="3" fill="currentColor"/>' },
+  { id: 'wing', t: 'Wing', d: 'Wing 콘솔에 보정해요', soon: true, ico: '<path d="M4 30L8 10h24l4 20z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><rect x="13" y="14" width="14" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 26h20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' },
 ];
 // the microphone list: [kind, brand, model, measurement?]; d = dynamic, c = condenser
 const MIC_LIST = [
@@ -804,7 +812,7 @@ const S = {};
 function resetSetup() {
   Object.assign(S, { step: 0, reached: 0,
     type: null, model: null, modelBrand: null, meas: false, query: '',
-    out: null, outVol: 0, tone: false, inp: null, ch: null, gain: 0, phoneLinked: false, linking: false,
+    out: null, outVol: 0, target: 'pc', tone: false, inp: null, ch: null, gain: 0, phoneLinked: false, linking: false,
     lvlOn: false, outLvl: 0, setLvl: 0, resetAsk: false, fromSettings: null, newProf: false, prRen: null, prDel: null, checks: [false, false, false, false], openIssue: null, tab: 'fr', show: { L: true, R: true, LR: true }, dIssue: null, profName: 'My Speaker Profile', renaming: false, tuneFrom: null });
 }
 resetSetup();
@@ -843,6 +851,7 @@ function canNext() {
     case 'type': return !!S.type;
     case 'model': return !!S.model || S.type === 'other';
     case 'output': return !!S.out;
+    case 'target': return !!S.target;
     case 'input': return S.type === 'phone' ? S.phoneLinked : (!!S.inp && !!S.ch);
     case 'level': return S.outLvl > 0;
     case 'place': return S.checks.every(Boolean);
@@ -946,6 +955,13 @@ const VIEWS = {
         <button class="btn inline ${S.tone ? 'on' : ''}" data-act="tone">${S.tone ? '테스트 음 멈추기' : '테스트 음 듣기'}</button>
       </div>` : ''}
     </div>
+    ${btnNext()}`,
+
+  target: () => `
+    <h1>어디에<br>보정할까요?</h1>
+    <div class="body"><div class="opts" role="radiogroup" aria-label="보정할 기기">
+      ${TARGET_OPTS.map(m => opt(`data-target="${m.id}"${m.soon ? ' disabled' : ''}`, S.target === m.id, m.t, m.soon ? `${m.d} · 준비 중` : m.d, m.ico)).join('')}
+    </div></div>
     ${btnNext()}`,
 
   input: () => {
@@ -1494,6 +1510,7 @@ document.addEventListener('click', (e) => {
   if (d.model) { Object.assign(S, { type: S.type === 'phone' ? 'phone' : 'mic', model: d.model, modelBrand: d.brand, meas: d.meas === '1' }); return render(); }
   if (d.other) { Object.assign(S, { type: 'other', model: null, modelBrand: null, meas: false }); return render(); }
   if (d.out) { S.out = d.out; return render(); }
+  if (d.target) { if (!TARGET_OPTS.find(m => m.id === d.target && !m.soon)) return; S.target = d.target; return render(); }
   if (d.act === 'tone') { S.tone = !S.tone; return render(); }
   if (d.inp) { S.inp = d.inp; const sel = INPUTS.find(i => i.id === d.inp); S.ch = sel.ch.length === 1 ? sel.ch[0] : null; render(); return startInMeter(); }
   if (d.ch) { S.ch = d.ch; render(); return startInMeter(); }

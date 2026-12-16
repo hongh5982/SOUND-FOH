@@ -909,7 +909,7 @@
     const after = TUNE.after ? TUNE.after.fr : TUNE.pred || {};
     PROF.forEach(p => p.cur = false);
     PROF.unshift({
-      name, date: new Date().toLocaleDateString('ko-KR'), dev: out ? out.name : '기본 출력 장치', guid: outGuid() || undefined, cur: true,
+      name, date: new Date().toLocaleDateString('ko-KR'), dev: out ? out.name : '기본 출력 장치', guid: outGuid() || undefined, cur: true, target: S.target || 'pc',
       plan: TUNE.applied ? TUNE.plan : null,
       before: { L: r2(TUNE.base.fr.L), R: r2(TUNE.base.fr.R) }, after: { L: r2(after.L), R: r2(after.R) },
       meas: keepAna(TUNE.base),

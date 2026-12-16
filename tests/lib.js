@@ -1,8 +1,8 @@
 // Verification harness: loads the app's pure modules and simulates a room with image sources.
 const fs = require('fs');
 const UI = process.env.UIROOT || require('path').join(__dirname, '..', 'ui');
-const src = ['dsp.js', 'sync.js', 'measure.js', 'analysis.js', 'tune.js'].map(f => fs.readFileSync(UI + '/' + f, 'utf8')).join('\n');
-const M = new Function(src + '\nreturn { DSP, SYNC, MEASURE, ANALYSIS, TUNER };')();
+const src = ['dsp.js', 'sync.js', 'measure.js', 'analysis.js', 'tune.js', 'console-map.js'].map(f => fs.readFileSync(UI + '/' + f, 'utf8')).join('\n');
+const M = new Function(src + '\nreturn { DSP, SYNC, MEASURE, ANALYSIS, TUNER, CONSOLE };')();
 const { DSP, SYNC } = M;
 const FS = 48000;
 let seed = 1;
