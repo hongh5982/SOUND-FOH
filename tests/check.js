@@ -130,6 +130,9 @@ const planWall = tune(WALL, 'speakers at a wall').plan;
   });
   // a plan with nothing shared and a big level and time gap still maps
   const m = CONSOLE.map({ ch: { L: { filters: [{ f: 200, g: -8, q: 3 }], gain: -2, delay: 1.2 }, R: { filters: [{ f: 900, g: -5, q: 2 }], gain: 0, delay: 0 } }, preamp: 0 });
+  const ty = (sl) => CONSOLE.map(planMid, { slot: sl }).osc.find(o => o.a === `/fx/${sl}/type`).v;
+  ok(ty(4) === 27 && ty(5) === 0 && CONSOLE.map(planMid, { slot: 7 }).osc.find(o => o.a === '/main/st/insert/sel').v === 13, 'console: GEQ2 number and insert entry follow the chosen FX slot');
+  ok(CONSOLE.map({ ch: { L: { filters: [], gain: 0, delay: 0.02 }, R: { filters: [], gain: 0, delay: 0 } }, preamp: 0 }).delay.L === 0, 'console: a delay under 0.3 ms (the console minimum) is left off');
   ok(m.peq.length === 0 && m.geq.levelA === -2 && m.delay.L === 1.2, 'console: nothing shared -> main EQ flat, level and delay per side', `L err ${m.err.L.rms.toFixed(2)} dB, R err ${m.err.R.rms.toFixed(2)} dB`);
 }
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');

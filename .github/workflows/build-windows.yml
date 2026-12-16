@@ -29,6 +29,10 @@ jobs:
       - name: Check measurement and tuning code
         run: node tests/check.js
 
+      # X32 / M32 network control, against a pretend console on this machine (a few seconds).
+      - name: Check console control code
+        run: cargo test --manifest-path tests/console-rs/Cargo.toml
+
       # Equalizer APO goes into the installer unchanged; the checksum makes sure it is the official file.
       - name: Download Equalizer APO 1.4.2
         shell: bash

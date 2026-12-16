@@ -1,4 +1,5 @@
 mod audio;
+mod console;
 mod eapo;
 mod mac_eq;
 mod phone;
@@ -295,6 +296,49 @@ fn system_restart() -> Result<(), String> {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+// ---------- X32 / M32 console (OSC over the network) ----------
+fn console_backup_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("console-backup.json"))
+}
+
+/// Looks for X32 / M32 consoles on the network (and at the addresses given, for a typed-in IP).
+#[tauri::command]
+async fn console_find(ips: Option<Vec<String>>) -> Result<Vec<console::Found>, String> {
+    let ips = ips.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || console::find(&ips, console::PORT, 1200)).await.map_err(|e| e.to_string())?
+}
+
+/// Sends a tuning to the console: backs up what it changes first, reads every value back.
+#[tauri::command]
+async fn console_apply(app: tauri::AppHandle, ip: String, msgs: Vec<console::Msg>) -> Result<(), String> {
+    let bk = console_backup_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = console::Conn::open(&ip)?;
+        console::apply(&c, &ip, &msgs, &bk)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Puts the console back as it was before Sound FOH changed it.
+#[tauri::command]
+async fn console_restore(app: tauri::AppHandle, ip: String) -> Result<(), String> {
+    let bk = console_backup_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = console::Conn::open(&ip)?;
+        console::restore(&c, &ip, &bk)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The console a backup is kept for, if there is one (the page shows [원래대로] only then).
+#[tauri::command]
+async fn console_backup(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let bk = console_backup_path(&app)?;
+    Ok(std::fs::read_to_string(bk).ok().and_then(|s| serde_json::from_str::<console::Backup>(&s).ok()).map(|b| b.ip))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(AudioCtl::new())
@@ -349,7 +393,11 @@ pub fn run() {
             log_startup,
             restart_mark,
             restart_pending,
-            system_restart
+            system_restart,
+            console_find,
+            console_apply,
+            console_restore,
+            console_backup
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sound FOH");

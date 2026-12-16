@@ -9,7 +9,11 @@ const CONSOLE = (() => {
   const FS = 48000;
   // X32 value grids (from the X32 OSC parameter tables): main EQ freq 20 Hz..20 kHz in 201 log steps,
   // gain +-15 dB in 0.25 dB steps, Q 10..0.3 in 72 log steps; GEQ2 bands +-15 dB in 0.5 dB steps
-  const X = { fMin: 20, fMax: 20000, fSteps: 200, gMax: 15, gStep: 0.25, qHi: 10, qLo: 0.3, qSteps: 71, geqStep: 0.5, peqBands: 6, delayMax: 500 };
+  const X = { fMin: 20, fMax: 20000, fSteps: 200, gMax: 15, gStep: 0.25, qHi: 10, qLo: 0.3, qSteps: 71, geqStep: 0.5, peqBands: 6, delayMin: 0.3, delayMax: 500, delayStep: 0.1 };
+  // effect lists differ between FX slots 1-4 and 5-8; GEQ2 is number 27 in the first and 0 in the second
+  const GEQ2_TYPE = (slot) => slot <= 4 ? 27 : 0;
+  // the user picks the slot: 4 to 8 (slots 1-3 usually hold the reverbs and delays)
+  const SLOTS = [4, 5, 6, 7, 8];
   // the 31 third-octave bands of the graphic EQ
   const GEQ_F = [20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000];
   // ASSUMED shape of one graphic EQ band: a peaking filter one third of an octave wide (Q 4.32). The real shape
@@ -91,11 +95,11 @@ const CONSOLE = (() => {
 
   /**
    * plan: from TUNER (plan.ch.L / plan.ch.R = { filters: [{ f, g, q }], gain, delay }, plan.preamp)
-   * opts: { slot: FX slot 1..8 (default 5), outL / outR: console output numbers feeding the speakers (default 15 / 16) }
+   * opts: { slot: FX slot 4..8 (default 5), outL / outR: console output numbers feeding the speakers (default 15 / 16) }
    * returns { peq, geq: { A, B, levelA, levelB }, delay: { L, R }, osc: [...], predict: { L, R }, want: { L, R }, err: { L, R } }
    */
   function map(plan, opts = {}) {
-    const slot = opts.slot || 5, outL = opts.outL || 15, outR = opts.outR || 16;
+    const slot = SLOTS.includes(opts.slot) ? opts.slot : 5, outL = opts.outL || 15, outR = opts.outR || 16;
     const chL = plan.ch.L || { filters: [], gain: 0, delay: 0 }, chR = plan.ch.R || { filters: [], gain: 0, delay: 0 };
     const sh = shared(chL.filters, chR.filters);
     // the 6 main EQ bands: the biggest shared filters; any shared filter that does not fit goes back to both sides
@@ -111,12 +115,14 @@ const CONSOLE = (() => {
     const levelA = snapGeq((chL.gain || 0) + pre), levelB = snapGeq((chR.gain || 0) + pre);
     const predL = main.map((v, i) => v + geqDb(geqA, [freqs[i]])[0]), predR = main.map((v, i) => v + geqDb(geqB, [freqs[i]])[0]);
     const errOf = (p, w) => { const d = freqs.map((f, i) => f >= 100 && f <= 12000 ? p[i] - w[i] : null).filter(v => v != null); return { rms: Math.sqrt(d.reduce((s, v) => s + v * v, 0) / d.length), max: Math.max(...d.map(Math.abs)) }; };
-    const delay = { L: clamp(chL.delay || 0, 0, X.delayMax), R: clamp(chR.delay || 0, 0, X.delayMax) };
+    // output delay: 0.3..500 ms in 0.1 ms steps; anything shorter than 0.3 ms is left off
+    const dsnap = (ms) => ms >= X.delayMin ? +(Math.round(clamp(ms, X.delayMin, X.delayMax) / X.delayStep) * X.delayStep).toFixed(1) : 0;
+    const delay = { L: dsnap(chL.delay || 0), R: dsnap(chR.delay || 0) };
 
     // OSC messages, in the order they should be sent: the effect first, then its values, then the insert
     const two = (n) => String(n).padStart(2, '0');
     const osc = [];
-    osc.push({ a: `/fx/${slot}/type`, t: 'i', v: 'GEQ2', note: 'type by name; the index is looked up from the console' });
+    osc.push({ a: `/fx/${slot}/type`, t: 'i', v: GEQ2_TYPE(slot) });
     geqA.forEach((g, k) => osc.push({ a: `/fx/${slot}/par/${two(k + 1)}`, t: 'f', v: geqNorm(g) }));
     osc.push({ a: `/fx/${slot}/par/32`, t: 'f', v: geqNorm(levelA) });
     geqB.forEach((g, k) => osc.push({ a: `/fx/${slot}/par/${two(k + 33)}`, t: 'f', v: geqNorm(g) }));
@@ -130,11 +136,12 @@ const CONSOLE = (() => {
     }
     osc.push({ a: '/main/st/eq/on', t: 'i', v: 1 });
     [[outL, delay.L], [outR, delay.R]].forEach(([o, ms]) => {
-      osc.push({ a: `/outputs/main/${two(o)}/delay/time`, t: 'f', v: ms / X.delayMax, note: 'scale to be checked on the console' });
-      osc.push({ a: `/outputs/main/${two(o)}/delay/on`, t: 'i', v: ms >= 0.01 ? 1 : 0 });
+      osc.push({ a: `/outputs/main/${two(o)}/delay/time`, t: 'f', v: ms ? (ms - X.delayMin) / (X.delayMax - X.delayMin) : 0 });
+      osc.push({ a: `/outputs/main/${two(o)}/delay/on`, t: 'i', v: ms ? 1 : 0 });
     });
-    osc.push({ a: '/main/st/insert/sel', t: 'i', v: slot, note: 'FX slot as the console lists it; to be checked' });
-    osc.push({ a: '/main/st/insert/pos', t: 'i', v: 1 });
+    // insert list: OFF, FX1L, FX1R, FX2L, ...; a stereo bus takes the slot's L entry (to be checked on the console)
+    osc.push({ a: '/main/st/insert/sel', t: 'i', v: 2 * slot - 1 });
+    osc.push({ a: '/main/st/insert/pos', t: 'i', v: 1 });   // POST
     osc.push({ a: '/main/st/insert/on', t: 'i', v: 1 });
 
     return {
@@ -144,6 +151,6 @@ const CONSOLE = (() => {
     };
   }
 
-  return { map, shared, fitGeq, GEQ_F, X, peakDb, setGeqQ: (q) => { GEQ_Q = q; } };
+  return { map, shared, fitGeq, GEQ_F, X, SLOTS, peakDb, setGeqQ: (q) => { GEQ_Q = q; } };
 })();
 if (typeof module !== 'undefined') module.exports = CONSOLE;
