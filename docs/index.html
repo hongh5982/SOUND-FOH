@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sound FOH · 스피커 측정과 자동 튜닝</title>
+<meta name="description" content="마이크나 휴대폰으로 방의 소리를 측정하고, 스피커 소리를 자동으로 맞춰 주는 무료 프로그램.">
+<meta property="og:title" content="Sound FOH">
+<meta property="og:description" content="한 번 측정하면 스피커 소리를 방에 맞게 자동으로 맞춰 줘요.">
+<meta property="og:image" content="img/setup.jpg">
+<link rel="icon" href="img/logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap">
+<style>
+:root {
+  --bg: #000; --surface: #121212; --surface-2: #1c1c1c; --line: #262626;
+  --text: #fff; --sub: #9a9a9a; --faint: #5c5c5c;
+  --f: "Noto Sans KR", "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--f); font-size: 16px; line-height: 1.6; letter-spacing: -0.01em; -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+header { padding: 28px 0; }
+header img { height: 30px; display: block; }
+
+.hero { padding: 48px 0 40px; text-align: center; }
+.hero h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.2; font-weight: 800; margin: 0 0 16px; letter-spacing: -0.03em; }
+.hero p { color: var(--sub); font-size: 18px; margin: 0 auto 36px; max-width: 520px; }
+.dl { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.btn { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 240px; padding: 16px 28px; border-radius: 16px; text-decoration: none; font-weight: 700; font-size: 17px; line-height: 1.3; transition: transform .15s, opacity .15s; }
+.btn:hover { transform: translateY(-1px); opacity: .92; }
+.btn small { font-weight: 500; font-size: 13px; opacity: .65; }
+.btn.main { background: #fff; color: #000; }
+.btn.alt { background: var(--surface-2); color: #fff; }
+.badge { display: inline-block; font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 99px; border: 1px solid currentColor; margin-left: 6px; vertical-align: 2px; }
+.ver { color: var(--faint); font-size: 13px; margin-top: 16px; }
+
+.shot { margin: 24px 0 0; border-radius: 20px; overflow: hidden; border: 1px solid var(--line); }
+.shot img { display: block; width: 100%; height: auto; }
+
+section { padding: 72px 0 0; }
+h2 { font-size: 28px; font-weight: 800; margin: 0 0 24px; letter-spacing: -0.02em; }
+
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.card { background: var(--surface); border-radius: 18px; padding: 24px; }
+.num { width: 28px; height: 28px; border-radius: 50%; background: #fff; color: #000; font-weight: 800; font-size: 14px; display: grid; place-items: center; margin-bottom: 14px; }
+.card h3 { margin: 0 0 6px; font-size: 18px; }
+.card p { margin: 0; color: var(--sub); font-size: 15px; }
+.result { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; margin-top: 12px; align-items: stretch; }
+.result .shot { margin: 0; }
+.result .card { display: flex; flex-direction: column; justify-content: center; }
+
+.need { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.need .card strong { display: block; font-size: 17px; margin-bottom: 4px; }
+
+.tabs { display: inline-flex; background: var(--surface); border-radius: 12px; padding: 4px; margin-bottom: 16px; }
+.tabs button { font: inherit; font-weight: 700; font-size: 15px; color: var(--sub); background: none; border: 0; padding: 8px 18px; border-radius: 9px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: #fff; color: #000; }
+ol.how { list-style: none; counter-reset: s; margin: 0; padding: 0; display: grid; gap: 10px; }
+ol.how li { counter-increment: s; background: var(--surface); border-radius: 16px; padding: 18px 20px 18px 64px; position: relative; }
+ol.how li::before { content: counter(s); position: absolute; left: 20px; top: 18px; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-2); font-weight: 800; font-size: 14px; display: grid; place-items: center; }
+ol.how b { font-weight: 700; }
+ol.how .tip { display: block; color: var(--sub); font-size: 14px; margin-top: 2px; }
+kbd { font-family: inherit; font-size: 14px; font-weight: 700; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; }
+.pane[hidden] { display: none; }
+
+footer { margin-top: 96px; padding: 32px 0 48px; border-top: 1px solid var(--line); color: var(--faint); font-size: 13px; line-height: 1.7; }
+footer p { margin: 0 0 8px; }
+
+@media (max-width: 760px) {
+  .steps, .need, .result { grid-template-columns: 1fr; }
+  .btn { width: 100%; }
+  section { padding-top: 56px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><img src="img/logo.png" alt="Sound FOH"></header>
+
+  <div class="hero">
+    <h1>스피커 소리를<br>방에 맞게.</h1>
+    <p>마이크나 휴대폰으로 한 번 측정하면, 방 때문에 생긴 소리 문제를 찾아 자동으로 고쳐요.</p>
+    <div class="dl">
+      <a class="btn main" id="dlWin" href="https://github.com/hongh5982/SOUND-FOH/releases/latest"><span>Windows용 받기</span><small>Windows 10 · 11 (64비트)</small></a>
+      <a class="btn alt" id="dlMac" href="https://github.com/hongh5982/SOUND-FOH/releases/latest"><span>Mac용 받기<span class="badge">베타</span></span><small>macOS 14.2 이상</small></a>
+    </div>
+    <div class="ver" id="ver">무료</div>
+    <div class="shot"><img src="img/setup.jpg" width="1600" height="900" alt="Sound FOH 설정 화면: 왼쪽에 질문과 선택지, 오른쪽에 3D 방"></div>
+  </div>
+
+  <section>
+    <h2>이렇게 써요</h2>
+    <div class="steps">
+      <div class="card"><div class="num">1</div><h3>측정</h3><p>듣는 자리에 마이크나 휴대폰을 두면, 스피커에서 테스트 음이 나와요.</p></div>
+      <div class="card"><div class="num">2</div><h3>결과 보기</h3><p>어느 소리가 부풀고 비었는지, 왼쪽·오른쪽이 맞는지 알려 줘요.</p></div>
+      <div class="card"><div class="num">3</div><h3>자동 튜닝</h3><p>보정을 켜고 다시 측정해서 좋아졌는지 확인해요. 음악 EQ도 따로 있어요.</p></div>
+    </div>
+    <div class="result">
+      <div class="shot"><img src="img/result.png" width="881" height="526" alt="튜닝 전(회색)과 튜닝 후(흰색) 주파수 그래프"></div>
+      <div class="card"><h3>튜닝 전과 후</h3><p>회색이 튜닝 전, 흰색이 튜닝 후예요. 방 때문에 부푼 저음이 고르게 정리돼요.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>준비물</h2>
+    <div class="need">
+      <div class="card"><strong>컴퓨터</strong><p>Windows 10·11 (64비트)<br>또는 Mac, macOS 14.2 이상 (베타)</p></div>
+      <div class="card"><strong>스피커 2개</strong><p>왼쪽·오른쪽 스피커. 오디오 인터페이스에 연결해도 돼요.</p></div>
+      <div class="card"><strong>마이크 또는 휴대폰</strong><p>휴대폰은 컴퓨터와 같은 Wi‑Fi에 연결해서 QR로 이어요.</p></div>
+    </div>
+  </section>
+
+  <section id="install">
+    <h2>설치하기</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-os="win">Windows</button>
+      <button role="tab" aria-selected="false" data-os="mac">Mac 베타</button>
+    </div>
+    <div class="pane" data-pane="win">
+      <ol class="how">
+        <li>받은 <b>SoundFOH-…-setup.exe</b>를 두 번 눌러 실행해요.</li>
+        <li>파란 <b>"Windows의 PC 보호"</b> 창이 뜨면 <kbd>추가 정보</kbd> → <kbd>실행</kbd>을 눌러요.<span class="tip">아직 코드 서명이 없어서 뜨는 창이에요.</span></li>
+        <li>"이 앱이 디바이스를 변경하도록 허용하시겠어요?"에서 <kbd>예</kbd>를 누르면 설치가 끝나요.</li>
+        <li>Sound FOH를 열고 안내대로 측정해요.<span class="tip">보정을 처음 켤 때 PC를 한 번 다시 시작해야 해요.</span></li>
+      </ol>
+    </div>
+    <div class="pane" data-pane="mac" hidden>
+      <ol class="how">
+        <li>받은 <b>.dmg</b>를 열고 Sound FOH를 <b>응용 프로그램</b> 폴더로 끌어 놓아요.</li>
+        <li>처음 열 때 막히면 <kbd>시스템 설정</kbd> → <kbd>개인정보 보호 및 보안</kbd> → 아래쪽 <kbd>그래도 열기</kbd>를 눌러요.<span class="tip">아직 Apple 개발자 서명이 없어서 그래요.</span></li>
+        <li><b>마이크</b>와 <b>시스템 오디오 녹음</b> 허락 창이 뜨면 허용해요.</li>
+        <li>Mac 버전은 베타예요. 문제가 있으면 알려 주세요.</li>
+      </ol>
+    </div>
+  </section>
+
+  <footer>
+    <p>Windows 버전은 소리 보정을 위해 <a href="https://sourceforge.net/projects/equalizerapo/">Equalizer APO</a> 1.4.2를 원본 그대로 함께 설치해요 (GNU GPL v2, 소스 코드는 공식 사이트에 있어요).</p>
+    <p>3D 모델: Speaker Black Secondary (Orfeas41), Human head (ADAMA), Microphone (AlexC3D) · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></p>
+    <p>© Sound FOH · <a href="https://github.com/hongh5982/SOUND-FOH/releases">지난 버전</a></p>
+  </footer>
+</div>
+
+<script>
+// Install tabs
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
+  document.querySelectorAll('.pane').forEach(p => p.hidden = p.dataset.pane !== b.dataset.os);
+}));
+// Open the Mac tab first on a Mac
+if (/Mac/.test(navigator.platform || navigator.userAgent)) document.querySelector('[data-os="mac"]').click();
+
+// Point the buttons straight at the latest release files. Without it they open the release page.
+fetch('https://api.github.com/repos/hongh5982/SOUND-FOH/releases/latest')
+  .then(r => r.ok ? r.json() : Promise.reject(r.status))
+  .then(rel => {
+    const find = ext => (rel.assets || []).find(a => a.name.toLowerCase().endsWith(ext));
+    const exe = find('.exe'), dmg = find('.dmg');
+    if (exe) document.getElementById('dlWin').href = exe.browser_download_url;
+    if (dmg) document.getElementById('dlMac').href = dmg.browser_download_url;
+    const d = new Date(rel.published_at);
+    document.getElementById('ver').textContent = `무료 · ${rel.tag_name} · ${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`;
+  })
+  .catch(() => {});
+</script>
+</body>
+</html>

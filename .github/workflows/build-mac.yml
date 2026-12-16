@@ -8,6 +8,8 @@ on:
 
 jobs:
   build:
+    permissions:
+      contents: write
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -51,3 +53,20 @@ jobs:
           name: SoundFOH-mac-v${{ steps.ver.outputs.version }}
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
+
+      # Pushes to main also go to a public GitHub release (vX.Y.Z) that the download site (docs/) links to.
+      # The Windows and Mac builds add their file to the same release; whichever finishes first creates it.
+      - name: Publish to release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v${{ steps.ver.outputs.version }}"
+          mkdir -p out
+          cp "$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -1)" "out/SoundFOH-${tag}-mac.dmg"
+          gh release view "$tag" >/dev/null 2>&1 || \
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Sound FOH $tag" \
+              --notes "Windows: SoundFOH-$tag-setup.exe · Mac (베타): SoundFOH-$tag-mac.dmg. 설치 방법은 https://hongh5982.github.io/SOUND-FOH/ 에 있어요." || \
+            gh release view "$tag" >/dev/null
+          gh release upload "$tag" "out/SoundFOH-${tag}-mac.dmg" --clobber

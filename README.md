@@ -27,10 +27,12 @@
 Equalizer APO 연결은 실제 Windows에서만 확인할 수 있습니다.
 
 ## 설치 파일 받기
-GitHub의 **Actions** 탭 → 가장 최근 "Windows 설치 파일 만들기" 실행 → 아래 **Artifacts**의 `SoundFOH-windows-installer`를 내려받아 압축을 풀고 `.exe`를 실행하세요.
+다운로드 사이트: https://hongh5982.github.io/SOUND-FOH/ (사이트 파일은 `docs/`)
+
+main에 합칠 때마다 Windows·Mac 빌드가 끝나면 설치 파일이 [Releases](https://github.com/hongh5982/SOUND-FOH/releases)의 `v버전` 릴리스에 올라가요 (`SoundFOH-v…-setup.exe`, `SoundFOH-v…-mac.dmg`). 버전이 같으면 파일만 새 빌드로 바뀌어요. PR 빌드는 지금처럼 **Actions** 탭의 **Artifacts**에서 받아요.
 
 ## Mac 버전 (이식 중, 1단계)
-- GitHub의 **Actions** 탭 → "Mac 설치 파일 만들기" → **Artifacts**의 `SoundFOH-mac-v…`에서 `.dmg`를 받습니다. Apple 칩과 Intel Mac 모두 됩니다. macOS 14.2 이상.
+- 다운로드 사이트나 Releases에서 `.dmg`를 받습니다. Apple 칩과 Intel Mac 모두 됩니다. macOS 14.2 이상.
 - 아직 Apple 개발자 서명이 없어서 처음 열 때 막힙니다. 시스템 설정 → 개인정보 보호 및 보안 → 아래쪽 "그래도 열기"를 누르세요.
 - 보정(2단계): Windows의 Equalizer APO 대신 Sound FOH의 보정 엔진(`src-tauri/src/mac_eq.rs`, `src-tauri/macos/tap.m`)이 Core Audio 프로세스 탭으로 모든 앱의 소리를 받아 보정한 뒤 고른 스피커로 내보냅니다. 엔진은 같은 앱을 `--eq-engine`으로 띄운 백그라운드 프로세스이고, 로그인할 때 launchd(`~/Library/LaunchAgents/com.sfoh.eqengine.plist`)가 켭니다. 보정 글 형식은 Windows와 같고 `~/Library/Application Support/com.sfoh.app/soundfoh.txt`에 씁니다. Mac의 소리 출력이 고른 스피커일 때만 동작하고, 다른 출력(이어폰 등)은 건드리지 않습니다. 처음 한 번 "시스템 오디오 녹음" 허락이 필요합니다.
 - Mac 전용 설정: `src-tauri/tauri.macos.conf.json`, 허락 창 문구: `src-tauri/Info.plist`.
